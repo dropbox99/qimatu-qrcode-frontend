@@ -67,6 +67,15 @@ export async function fetchPublicDraft(code: string): Promise<DraftQrResponse> {
   });
 }
 
+export async function cancelPublicDraft(code: string): Promise<{ cancelled: boolean; code: string }> {
+  return apiFetch<{ cancelled: boolean; code: string }>(
+    `/api/drafts/${encodeURIComponent(code)}/cancel`,
+    {
+      method: "POST",
+    }
+  );
+}
+
 // Cashier APIs
 export async function checkCashierAuth(): Promise<{ authenticated: boolean; username?: string }> {
   return apiFetch<{ authenticated: boolean; username?: string }>("/api/cashier/me", {

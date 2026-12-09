@@ -5,9 +5,11 @@ import Link from "next/link";
 import {
   AlertCircle,
   Banknote,
+  Camera,
   CheckCircle2,
   Coffee,
   History,
+  Loader2,
   Lock,
   LogOut,
   Printer,
@@ -43,8 +45,53 @@ import {
   formatTimeShort,
   normalizeDraftCode,
 } from "@/utils/common";
+import CameraQrScannerModal from "./CameraQrScannerModal";
 import DualOutputPrintModal from "./DualOutputPrintModal";
 import EntranceQrModal from "./EntranceQrModal";
+
+const CASHIER_ACTIVE_ORDER_KEY = "qimatu_cashier_active_order";
+
+interface PersistedCashierOrder {
+  draftCode: string;
+  paymentMethod: PaymentMethod;
+  pendingQrisOrder: OrderSummary | null;
+  qrisCharge: QrisChargeData | null;
+  midtransConfigured: boolean;
+}
+
+function savePersistedCashierOrder(data: PersistedCashierOrder) {
+  try {
+    window.localStorage.setItem(CASHIER_ACTIVE_ORDER_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearPersistedCashierOrder() {
+  try {
+    window.localStorage.removeItem(CASHIER_ACTIVE_ORDER_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadPersistedCashierOrder(): PersistedCashierOrder | null {
+  try {
+    const raw = window.localStorage.getItem(CASHIER_ACTIVE_ORDER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedCashierOrder>;
+    if (!parsed.draftCode) return null;
+    return {
+      draftCode: parsed.draftCode,
+      paymentMethod: parsed.paymentMethod === "QRIS" ? "QRIS" : "CASH",
+      pendingQrisOrder: parsed.pendingQrisOrder ?? null,
+      qrisCharge: parsed.qrisCharge ?? null,
+      midtransConfigured: Boolean(parsed.midtransConfigured),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export default function CashierMonitorClient() {
   // Auth state
@@ -84,7 +131,26 @@ export default function CashierMonitorClient() {
     orders: TodayPaidOrderRecord[];
   }>({ currencyCode: "IDR", totalRevenue: 0, orderCount: 0, orders: [] });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyClosing, setHistoryClosing] = useState(false);
+  const historyCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [entranceQrOpen, setEntranceQrOpen] = useState(false);
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (historyCloseTimerRef.current) clearTimeout(historyCloseTimerRef.current);
+    };
+  }, []);
+
+  function closeHistoryModal(afterClose?: () => void) {
+    if (historyClosing) return;
+    setHistoryClosing(true);
+    historyCloseTimerRef.current = setTimeout(() => {
+      setHistoryOpen(false);
+      setHistoryClosing(false);
+      afterClose?.();
+    }, 200);
+  }
 
   // Hardware keyboard-wedge scanner buffer
   const scanBufferRef = useRef("");
@@ -99,6 +165,62 @@ export default function CashierMonitorClient() {
     }
   }, []);
 
+  // Persist active scanned order across page refreshes until completed or cleared
+  useEffect(() => {
+    if (!authenticated || !activeDraft) return;
+    savePersistedCashierOrder({
+      draftCode: activeDraft.code,
+      paymentMethod,
+      pendingQrisOrder,
+      qrisCharge,
+      midtransConfigured,
+    });
+  }, [authenticated, activeDraft, paymentMethod, pendingQrisOrder, qrisCharge, midtransConfigured]);
+
+  const restorePersistedOrder = useCallback(async () => {
+    const saved = loadPersistedCashierOrder();
+    if (!saved) return;
+
+    setScanning(true);
+    try {
+      const { draft } = await scanDraftOrder(saved.draftCode);
+      if (draft.status !== "PENDING") {
+        clearPersistedCashierOrder();
+        return;
+      }
+
+      setActiveDraft(draft);
+      setPaymentMethod(saved.paymentMethod);
+      setCashReceivedInput(String(draft.totalAmount));
+
+      if (saved.pendingQrisOrder) {
+        try {
+          const statusRes = await pollOrderStatus(saved.pendingQrisOrder.orderNumber);
+          if (statusRes.order.paymentStatus === "PAID" && statusRes.outputs) {
+            clearPersistedCashierOrder();
+            setActiveDraft(null);
+            setPendingQrisOrder(null);
+            setQrisCharge(null);
+            setActiveOutputs(statusRes.outputs);
+            loadTodayOrders();
+            return;
+          }
+          if (statusRes.order.paymentStatus === "PENDING") {
+            setPendingQrisOrder(statusRes.order);
+            setQrisCharge(saved.qrisCharge);
+            setMidtransConfigured(saved.midtransConfigured);
+          }
+        } catch {
+          // Keep draft loaded even if QRIS status check fails
+        }
+      }
+    } catch {
+      clearPersistedCashierOrder();
+    } finally {
+      setScanning(false);
+    }
+  }, [loadTodayOrders]);
+
   useEffect(() => {
     checkCashierAuth()
       .then((res) => {
@@ -106,11 +228,12 @@ export default function CashierMonitorClient() {
         setCashierName(res.username ?? "");
         if (res.authenticated) {
           loadTodayOrders();
+          restorePersistedOrder();
         }
       })
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthChecked(true));
-  }, [loadTodayOrders]);
+  }, [loadTodayOrders, restorePersistedOrder]);
 
   const handleLoadDraftCode = useCallback(async (rawInput: string) => {
     const code = normalizeDraftCode(rawInput);
@@ -153,7 +276,7 @@ export default function CashierMonitorClient() {
 
   // Global Hardware QR Scanner Listener (USB/Bluetooth HID keyboard wedge)
   useEffect(() => {
-    if (!authenticated || activeOutputs || historyOpen || entranceQrOpen) return;
+    if (!authenticated || activeOutputs || historyOpen || entranceQrOpen || cameraScannerOpen) return;
 
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -190,7 +313,7 @@ export default function CashierMonitorClient() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [authenticated, activeOutputs, historyOpen, entranceQrOpen, handleLoadDraftCode]);
+  }, [authenticated, activeOutputs, historyOpen, entranceQrOpen, cameraScannerOpen, handleLoadDraftCode]);
 
   // Poll Midtrans QRIS status every 2.5s while waiting for guest QRIS payment
   useEffect(() => {
@@ -200,6 +323,7 @@ export default function CashierMonitorClient() {
       try {
         const res = await pollOrderStatus(pendingQrisOrder.orderNumber);
         if (res.order.paymentStatus === "PAID" && res.outputs) {
+          clearPersistedCashierOrder();
           setPendingQrisOrder(null);
           setQrisCharge(null);
           setActiveDraft(null);
@@ -231,6 +355,7 @@ export default function CashierMonitorClient() {
       setCashierName(res.username);
       setLoginPass("");
       loadTodayOrders();
+      restorePersistedOrder();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "Login failed.");
     } finally {
@@ -240,6 +365,7 @@ export default function CashierMonitorClient() {
 
   async function handleLogout() {
     await logoutCashier();
+    clearPersistedCashierOrder();
     setAuthenticated(false);
     setActiveDraft(null);
     setPendingQrisOrder(null);
@@ -258,6 +384,7 @@ export default function CashierMonitorClient() {
     setPaymentError(null);
     try {
       const res = await payOrderCash(activeDraft.code, cashReceived);
+      clearPersistedCashierOrder();
       setActiveDraft(null);
       setCashReceivedInput("");
       setActiveOutputs(res.outputs);
@@ -291,6 +418,7 @@ export default function CashierMonitorClient() {
     setPaymentError(null);
     try {
       const res = await confirmSandboxQris(pendingQrisOrder.orderNumber);
+      clearPersistedCashierOrder();
       setPendingQrisOrder(null);
       setQrisCharge(null);
       setActiveDraft(null);
@@ -304,6 +432,7 @@ export default function CashierMonitorClient() {
   }
 
   function handleClearScan() {
+    clearPersistedCashierOrder();
     setActiveDraft(null);
     setPendingQrisOrder(null);
     setQrisCharge(null);
@@ -433,6 +562,13 @@ export default function CashierMonitorClient() {
               Entrance QR
             </button>
 
+            {/* <Link
+              href="/cms"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              CMS Admin
+            </Link> */}
+
             <button
               type="button"
               onClick={handleLogout}
@@ -465,13 +601,23 @@ export default function CashierMonitorClient() {
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 py-3 pl-11 pr-4 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-amber-600 focus:bg-white focus:outline-none"
               />
             </div>
-            <button
-              type="submit"
-              disabled={scanning || !manualCode.trim()}
-              className="rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              {scanning ? "Loading..." : "Load Order"}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={scanning || !manualCode.trim()}
+                className="flex-1 rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50 sm:flex-none"
+              >
+                {scanning ? "Loading..." : "Load Order"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCameraScannerOpen(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <Camera className="h-4 w-4" />
+                Scan Camera
+              </button>
+            </div>
           </form>
 
           {scanError && (
@@ -482,8 +628,74 @@ export default function CashierMonitorClient() {
           )}
         </section>
 
-        {/* Main Workspace: Empty State OR Active Read-Only Order + Payment */}
-        {!activeDraft ? (
+        {/* Main Workspace: Loading Skeleton, Empty State, OR Active Read-Only Order + Payment */}
+        {scanning ? (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {/* Order Card Skeleton */}
+              <section className="flex flex-col rounded-3xl border border-slate-200 bg-white shadow-sm lg:col-span-7">
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="h-7 w-28 animate-pulse rounded-lg bg-slate-200" />
+                      <div className="h-6 w-20 animate-pulse rounded-full bg-amber-100/80" />
+                      <div className="h-6 w-20 animate-pulse rounded-full bg-slate-100" />
+                    </div>
+                    <div className="h-4 w-36 animate-pulse rounded bg-slate-100" />
+                  </div>
+                  <div className="h-8 w-16 animate-pulse rounded-xl bg-slate-100" />
+                </div>
+
+                <div className="divide-y divide-slate-100 px-5 py-2">
+                  {[0, 1, 2].map((idx) => (
+                    <div key={idx} className="flex items-start justify-between gap-3 py-4">
+                      <div className="flex-1 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <div className="h-6 w-7 animate-pulse rounded-md bg-amber-100/80" />
+                          <div className="h-4 w-48 animate-pulse rounded bg-slate-200" />
+                        </div>
+                        <div className="flex gap-1.5 pl-9">
+                          <div className="h-5 w-16 animate-pulse rounded-md bg-slate-100" />
+                          <div className="h-5 w-24 animate-pulse rounded-md bg-slate-100" />
+                        </div>
+                      </div>
+                      <div className="h-4 w-20 animate-pulse rounded bg-slate-200" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Payment Panel Skeleton */}
+              <section className="flex flex-col rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
+                <div className="h-5 w-32 animate-pulse rounded bg-slate-200" />
+                <div className="mt-3 space-y-2.5 rounded-2xl bg-slate-50 p-4">
+                  <div className="flex justify-between">
+                    <div className="h-3.5 w-16 animate-pulse rounded bg-slate-200" />
+                    <div className="h-3.5 w-20 animate-pulse rounded bg-slate-200" />
+                  </div>
+                  <div className="flex justify-between">
+                    <div className="h-3.5 w-20 animate-pulse rounded bg-slate-100" />
+                    <div className="h-3.5 w-16 animate-pulse rounded bg-slate-100" />
+                  </div>
+                  <div className="flex justify-between border-t border-slate-200 pt-2.5">
+                    <div className="h-5 w-14 animate-pulse rounded bg-slate-200" />
+                    <div className="h-5 w-24 animate-pulse rounded bg-slate-200" />
+                  </div>
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <div className="h-11 animate-pulse rounded-xl bg-slate-100" />
+                  <div className="h-11 animate-pulse rounded-xl bg-slate-100" />
+                </div>
+                <div className="mt-4 h-12 w-full animate-pulse rounded-xl bg-slate-200" />
+              </section>
+            </div>
+
+            <div className="flex items-center justify-center gap-2.5 py-2 text-sm font-semibold text-slate-600">
+              <Loader2 className="h-5 w-5 animate-spin text-amber-700" />
+              <span>Loading order, please wait...</span>
+            </div>
+          </div>
+        ) : !activeDraft ? (
           <div className="flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-slate-300 bg-white/70 px-6 py-20 text-center">
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
               <ScanLine className="h-8 w-8" />
@@ -626,11 +838,10 @@ export default function CashierMonitorClient() {
                     setPaymentMethod("CASH");
                     setPaymentError(null);
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
-                    paymentMethod === "CASH"
+                  className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${paymentMethod === "CASH"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-500 hover:text-slate-700"
-                  }`}
+                    }`}
                 >
                   <Banknote className="h-4 w-4 text-emerald-600" />
                   Cash
@@ -641,11 +852,10 @@ export default function CashierMonitorClient() {
                     setPaymentMethod("QRIS");
                     setPaymentError(null);
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
-                    paymentMethod === "QRIS"
+                  className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${paymentMethod === "QRIS"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-500 hover:text-slate-700"
-                  }`}
+                    }`}
                 >
                   <QrCode className="h-4 w-4 text-indigo-600" />
                   QRIS
@@ -797,10 +1007,31 @@ export default function CashierMonitorClient() {
       {/* Entrance QR Poster Modal */}
       {entranceQrOpen && <EntranceQrModal onClose={() => setEntranceQrOpen(false)} />}
 
+      {/* Live Camera QR Scanner Modal */}
+      {cameraScannerOpen && (
+        <CameraQrScannerModal
+          onClose={() => setCameraScannerOpen(false)}
+          onScan={(decodedText) => {
+            setCameraScannerOpen(false);
+            handleLoadDraftCode(decodedText);
+          }}
+        />
+      )}
+
       {/* Today's Paid Orders History Modal */}
       {historyOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div
+          onClick={() => closeHistoryModal()}
+          className={`${
+            historyClosing ? "animate-modal-backdrop-out" : "animate-modal-backdrop"
+          } fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4`}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`${
+              historyClosing ? "animate-modal-fade-out" : "animate-modal-fade-in"
+            } flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl`}
+          >
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900">Today&apos;s Paid Orders</h2>
@@ -811,7 +1042,7 @@ export default function CashierMonitorClient() {
               </div>
               <button
                 type="button"
-                onClick={() => setHistoryOpen(false)}
+                onClick={() => closeHistoryModal()}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
@@ -857,10 +1088,7 @@ export default function CashierMonitorClient() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setHistoryOpen(false);
-                          setActiveOutputs(ord.outputs);
-                        }}
+                        onClick={() => closeHistoryModal(() => setActiveOutputs(ord.outputs))}
                         className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                       >
                         <Printer className="h-3.5 w-3.5" />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChefHat, Printer, Receipt, X } from "lucide-react";
 import type { DualOrderOutputs } from "@/model/types";
 import { triggerEscPosPrint } from "@/services/api.service";
@@ -9,6 +9,7 @@ import { formatBpsPercent, formatMoney, formatTimeShort } from "@/utils/common";
 interface DualOutputPrintModalProps {
   outputs: DualOrderOutputs;
   onClose: () => void;
+  readOnly?: boolean;
 }
 
 type PrintTarget = "BOTH" | "BILL" | "KITCHEN";
@@ -16,11 +17,28 @@ type PrintTarget = "BOTH" | "BILL" | "KITCHEN";
 export default function DualOutputPrintModal({
   outputs,
   onClose,
+  readOnly = false,
 }: DualOutputPrintModalProps) {
   const { bill, kitchenNote } = outputs;
   const [printTarget, setPrintTarget] = useState<PrintTarget>("BOTH");
   const [escPosStatus, setEscPosStatus] = useState<string | null>(null);
   const [sendingEscPos, setSendingEscPos] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  function requestClose() {
+    if (closing) return;
+    setClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      onClose();
+    }, 200);
+  }
 
   function handleBrowserPrint(target: PrintTarget) {
     setPrintTarget(target);
@@ -49,8 +67,18 @@ export default function DualOutputPrintModal({
   }
 
   return (
-    <div className="print-container fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6">
-      <div className="print-container flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+    <div
+      onClick={requestClose}
+      className={`${
+        closing ? "animate-modal-backdrop-out" : "animate-modal-backdrop"
+      } print-container fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6`}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`${
+          closing ? "animate-modal-fade-out" : "animate-modal-fade-in"
+        } print-container flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl`}
+      >
         {/* Header */}
         <div className="no-print flex items-center justify-between border-b border-slate-200 bg-emerald-600 px-6 py-4 text-white">
           <div className="flex items-center gap-3">
@@ -66,7 +94,7 @@ export default function DualOutputPrintModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="rounded-xl bg-white/15 p-2 text-white hover:bg-white/25"
             aria-label="Close"
           >
@@ -75,43 +103,45 @@ export default function DualOutputPrintModal({
         </div>
 
         {/* Action Toolbar */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-6 py-3">
-          <div className="flex flex-wrap gap-2">
+        {!readOnly && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-6 py-3">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleBrowserPrint("BOTH")}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
+              >
+                <Printer className="h-4 w-4" />
+                Print Both (Bill + Kitchen)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBrowserPrint("BILL")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <Receipt className="h-4 w-4" />
+                Print Bill Only
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBrowserPrint("KITCHEN")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-900 hover:bg-indigo-100"
+              >
+                <ChefHat className="h-4 w-4" />
+                Print Kitchen Note Only
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => handleBrowserPrint("BOTH")}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
+              disabled={sendingEscPos}
+              onClick={() => handleEscPosPrint("BOTH")}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
             >
-              <Printer className="h-4 w-4" />
-              Print Both (Bill + Kitchen)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleBrowserPrint("BILL")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
-            >
-              <Receipt className="h-4 w-4" />
-              Print Bill Only
-            </button>
-            <button
-              type="button"
-              onClick={() => handleBrowserPrint("KITCHEN")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-900 hover:bg-indigo-100"
-            >
-              <ChefHat className="h-4 w-4" />
-              Print Kitchen Note Only
+              {sendingEscPos ? "Sending..." : "Send ESC/POS"}
             </button>
           </div>
-
-          <button
-            type="button"
-            disabled={sendingEscPos}
-            onClick={() => handleEscPosPrint("BOTH")}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
-          >
-            {sendingEscPos ? "Sending..." : "Send ESC/POS"}
-          </button>
-        </div>
+        )}
 
         {escPosStatus && (
           <div className="no-print border-b border-slate-200 bg-amber-50 px-6 py-2 text-xs font-medium text-amber-900">
@@ -322,15 +352,17 @@ export default function DualOutputPrintModal({
         </div>
 
         {/* Footer */}
-        <div className="no-print flex justify-end border-t border-slate-200 bg-white px-6 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
-          >
-            Done · Next Customer
-          </button>
-        </div>
+        {!readOnly && (
+          <div className="no-print flex justify-end border-t border-slate-200 bg-white px-6 py-3">
+            <button
+              type="button"
+              onClick={requestClose}
+              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+            >
+              Done · Next Customer
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Minus, Plus, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ImageIcon, Minus, Plus, X } from "lucide-react";
 import type { MenuItem } from "@/model/types";
 import { formatMoney } from "@/utils/common";
 
@@ -36,6 +36,26 @@ export default function ModifierModal({
   const [quantity, setQuantity] = useState(1);
   const [specialInstructions, setSpecialInstructions] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  function requestClose(afterClose?: () => void) {
+    if (closing) return;
+    setClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      if (afterClose) {
+        afterClose();
+      } else {
+        onClose();
+      }
+    }, 220);
+  }
 
   const selectedOptionIds = useMemo(
     () => Object.values(selectedByGroup).flat(),
@@ -78,35 +98,67 @@ export default function ModifierModal({
         return;
       }
     }
-    onConfirm(selectedOptionIds, quantity, specialInstructions.trim());
+    requestClose(() => onConfirm(selectedOptionIds, quantity, specialInstructions.trim()));
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
-        {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
-          <div>
-            <h3 className="text-lg font-bold text-slate-900">{item.name}</h3>
-            {item.description && (
-              <p className="mt-0.5 text-sm text-slate-500">{item.description}</p>
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={() => requestClose()}
+      className={`${
+        closing ? "animate-modal-backdrop-out" : "animate-modal-backdrop"
+      } fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4`}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`${
+          closing ? "animate-modal-slide-down" : "animate-modal-slide-up"
+        } flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl`}
+      >
+        {/* Scrollable Preview + Details + Modifiers */}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
+          {/* Menu Item Image Space */}
+          <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
+            {item.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={item.imageUrl}
+                alt={item.name}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-100 to-slate-200/70 text-slate-400">
+                <ImageIcon className="h-9 w-9" />
+                <span className="text-xs font-medium">No photo available</span>
+              </div>
             )}
-            <p className="mt-1 text-sm font-semibold text-amber-700">
-              {formatMoney(item.basePrice, currencyCode)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            aria-label="Close"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
 
-        {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            <button
+              type="button"
+              onClick={() => requestClose()}
+              className="absolute right-3 top-3 rounded-full bg-white/90 p-1.5 text-slate-700 shadow-sm backdrop-blur hover:bg-white"
+              aria-label="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Item Header */}
+          <div className="border-b border-slate-100 px-5 py-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-lg font-bold text-slate-900">{item.name}</h3>
+              <span className="shrink-0 text-base font-extrabold text-amber-700">
+                {formatMoney(item.basePrice, currencyCode)}
+              </span>
+            </div>
+            {item.description && (
+              <p className="mt-1 text-sm leading-relaxed text-slate-500">{item.description}</p>
+            )}
+          </div>
+
+          {/* Body */}
+          <div className="space-y-5 px-5 py-4">
           {item.modifierGroups.map((grp) => {
             const chosen = selectedByGroup[grp.id] ?? [];
             return (
@@ -169,6 +221,7 @@ export default function ModifierModal({
               {error}
             </p>
           )}
+          </div>
         </div>
 
         {/* Footer */}

@@ -21,7 +21,12 @@ import type {
   MenuItem,
   OrderType,
 } from "@/model/types";
-import { createDraftOrder, fetchPublicDraft, updateDraftOrder } from "@/services/api.service";
+import {
+  cancelPublicDraft,
+  createDraftOrder,
+  fetchPublicDraft,
+  updateDraftOrder,
+} from "@/services/api.service";
 import { buildCartKey, formatBpsPercent, formatMoney } from "@/utils/common";
 import ModifierModal from "./ModifierModal";
 import OrderQrTicketModal from "./OrderQrTicketModal";
@@ -49,6 +54,7 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
   const [activeDraftCode, setActiveDraftCode] = useState<string | null>(null);
   const [qrTicket, setQrTicket] = useState<DraftQrResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancellingDraft, setCancellingDraft] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Restore active QR ticket if guest refreshes the page while standing in line
@@ -72,6 +78,18 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
       // ignore storage errors
     }
   }, []);
+
+  // Lock background page scrolling while any modal or drawer is open
+  // Only lock <html> (not <body>) so sticky headers stay pinned to the viewport
+  const isAnyModalOpen = Boolean(customizingItem || cartDrawerOpen || qrTicket);
+  useEffect(() => {
+    if (!isAnyModalOpen) return;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [isAnyModalOpen]);
 
   const totalCount = useMemo(
     () => cart.reduce((sum, entry) => sum + entry.quantity, 0),
@@ -156,11 +174,7 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
   }
 
   function handleQuickAdd(item: MenuItem) {
-    if (item.modifierGroups.length > 0) {
-      setCustomizingItem(item);
-    } else {
-      addEntryToCart(item, [], 1, "");
-    }
+    setCustomizingItem(item);
   }
 
   async function handleGenerateOrderQr() {
@@ -208,17 +222,26 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
     }
   }
 
-  function handleStartNewOrder() {
-    setQrTicket(null);
-    setActiveDraftCode(null);
-    setCart([]);
-    setCustomerName("");
-    setCustomerNotes("");
-    setError(null);
+  async function handleCancelOrder() {
+    if (cancellingDraft) return;
+    setCancellingDraft(true);
     try {
-      window.sessionStorage.removeItem(ACTIVE_DRAFT_KEY);
-    } catch {
-      // ignore
+      if (activeDraftCode && qrTicket?.draft.status === "PENDING") {
+        await cancelPublicDraft(activeDraftCode).catch(() => {});
+      }
+    } finally {
+      setCancellingDraft(false);
+      setQrTicket(null);
+      setActiveDraftCode(null);
+      setCart([]);
+      setCustomerName("");
+      setCustomerNotes("");
+      setError(null);
+      try {
+        window.sessionStorage.removeItem(ACTIVE_DRAFT_KEY);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -264,12 +287,6 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
                 My QR
               </button>
             )}
-            <Link
-              href="/cashier"
-              className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-            >
-              Cashier
-            </Link>
           </div>
         </div>
 
@@ -279,11 +296,10 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
             <button
               type="button"
               onClick={() => handleOrderTypeChange("DINE_IN")}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2 text-sm font-bold transition ${
-                orderType === "DINE_IN"
+              className={`flex items-center justify-center gap-2 rounded-xl py-2 text-sm font-bold transition ${orderType === "DINE_IN"
                   ? "bg-white text-amber-800 shadow-sm"
                   : "text-slate-500 hover:text-slate-700"
-              }`}
+                }`}
             >
               <Utensils className="h-4 w-4" />
               Dine-In
@@ -291,11 +307,10 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
             <button
               type="button"
               onClick={() => handleOrderTypeChange("TAKEAWAY")}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2 text-sm font-bold transition ${
-                orderType === "TAKEAWAY"
+              className={`flex items-center justify-center gap-2 rounded-xl py-2 text-sm font-bold transition ${orderType === "TAKEAWAY"
                   ? "bg-white text-amber-800 shadow-sm"
                   : "text-slate-500 hover:text-slate-700"
-              }`}
+                }`}
             >
               <ShoppingBag className="h-4 w-4" />
               Take-Away
@@ -308,11 +323,10 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
                 key={cat.id}
                 type="button"
                 onClick={() => scrollToCategory(cat.slug)}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeCategorySlug === cat.slug
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${activeCategorySlug === cat.slug
                     ? "bg-slate-900 text-white"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
+                  }`}
               >
                 {cat.name}
               </button>
@@ -346,26 +360,36 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
                 return (
                   <div
                     key={item.id}
-                    className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm transition ${
-                      canOrder
-                        ? "border-slate-200 hover:border-amber-300"
+                    onClick={() => canOrder && setCustomizingItem(item)}
+                    className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm transition ${canOrder
+                        ? "cursor-pointer border-slate-200 hover:border-amber-300"
                         : "border-slate-100 opacity-60"
-                    }`}
+                      }`}
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-bold text-slate-900">{item.name}</h3>
-                        {itemCountInCart > 0 && (
-                          <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
-                            {itemCountInCart}x
-                          </span>
+                    <div className="flex items-start gap-3">
+                      {item.imageUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="h-16 w-16 shrink-0 rounded-xl border border-slate-100 object-cover"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-bold text-slate-900">{item.name}</h3>
+                          {itemCountInCart > 0 && (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+                              {itemCountInCart}x
+                            </span>
+                          )}
+                        </div>
+                        {item.description && (
+                          <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                            {item.description}
+                          </p>
                         )}
                       </div>
-                      {item.description && (
-                        <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                          {item.description}
-                        </p>
-                      )}
                     </div>
 
                     <div className="mt-4 flex items-center justify-between gap-2">
@@ -388,7 +412,10 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
                       {canOrder ? (
                         <button
                           type="button"
-                          onClick={() => handleQuickAdd(item)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleQuickAdd(item);
+                          }}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-800"
                         >
                           {item.modifierGroups.length > 0 ? (
@@ -424,20 +451,22 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
             <button
               type="button"
               onClick={() => setCartDrawerOpen(true)}
-              className="flex w-full items-center justify-between rounded-2xl bg-amber-700 px-5 py-3.5 text-white shadow-lg transition hover:bg-amber-800"
+              className="flex w-full items-center justify-between gap-4 rounded-2xl bg-amber-700 px-4 py-3.5 text-white shadow-lg transition hover:bg-amber-800 sm:px-5"
             >
-              <div className="flex items-center gap-3">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-sm font-extrabold">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20 text-sm font-extrabold">
                   {totalCount}
                 </span>
-                <div className="text-left">
-                  <p className="text-sm font-bold leading-tight">Review Order & Generate QR</p>
-                  <p className="text-[11px] text-amber-100">
+                <div className="min-w-0 text-left">
+                  <p className="truncate text-[13px] font-bold leading-tight sm:text-sm">
+                    Review Order & Generate QR
+                  </p>
+                  <p className="truncate text-[11px] text-amber-100">
                     {orderType === "DINE_IN" ? "Dine-In" : "Take-Away"} · Est. incl. tax & service
                   </p>
                 </div>
               </div>
-              <span className="text-base font-extrabold">
+              <span className="shrink-0 whitespace-nowrap text-sm font-extrabold sm:text-base">
                 {formatMoney(estimatedTotal, settings.currencyCode)}
               </span>
             </button>
@@ -618,11 +647,8 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
       {qrTicket && (
         <OrderQrTicketModal
           ticket={qrTicket}
-          onEditOrder={() => {
-            setQrTicket(null);
-            setCartDrawerOpen(true);
-          }}
-          onStartNewOrder={handleStartNewOrder}
+          cancelling={cancellingDraft}
+          onCancelOrder={handleCancelOrder}
         />
       )}
     </div>

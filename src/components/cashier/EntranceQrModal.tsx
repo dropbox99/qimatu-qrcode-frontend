@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Printer, QrCode, X } from "lucide-react";
 import { fetchEntranceQr } from "@/services/api.service";
 
@@ -11,6 +11,22 @@ interface EntranceQrModalProps {
 export default function EntranceQrModal({ onClose }: EntranceQrModalProps) {
   const [data, setData] = useState<{ menuUrl: string; qrDataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  function requestClose() {
+    if (closing) return;
+    setClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      onClose();
+    }, 200);
+  }
 
   useEffect(() => {
     const originMenuUrl =
@@ -21,8 +37,18 @@ export default function EntranceQrModal({ onClose }: EntranceQrModalProps) {
   }, []);
 
   return (
-    <div className="print-container fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-      <div className="print-container w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl">
+    <div
+      onClick={requestClose}
+      className={`${
+        closing ? "animate-modal-backdrop-out" : "animate-modal-backdrop"
+      } print-container fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-950/70 p-4`}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`${
+          closing ? "animate-modal-fade-out" : "animate-modal-fade-in"
+        } print-container w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl`}
+      >
         <div className="no-print flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-2">
             <QrCode className="h-5 w-5 text-amber-700" />
@@ -30,7 +56,7 @@ export default function EntranceQrModal({ onClose }: EntranceQrModalProps) {
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />
