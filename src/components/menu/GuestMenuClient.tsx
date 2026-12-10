@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Clock,
   Coffee,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import type {
   CartEntry,
+  DraftOrder,
   DraftQrResponse,
   MenuCatalog,
   MenuItem,
@@ -30,8 +30,63 @@ import {
 import { buildCartKey, formatBpsPercent, formatMoney } from "@/utils/common";
 import ModifierModal from "./ModifierModal";
 import OrderQrTicketModal from "./OrderQrTicketModal";
+import OrderThankYouView from "./OrderThankYouView";
 
 const ACTIVE_DRAFT_KEY = "qimatu_active_draft_code";
+const ORDER_QUERY_PARAM = "order";
+
+function syncOrderCodeToUrl(code: string | null) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (code) {
+    url.searchParams.set(ORDER_QUERY_PARAM, code);
+  } else {
+    url.searchParams.delete(ORDER_QUERY_PARAM);
+  }
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function persistActiveDraftCode(code: string | null) {
+  syncOrderCodeToUrl(code);
+  try {
+    if (code) {
+      window.localStorage.setItem(ACTIVE_DRAFT_KEY, code);
+    } else {
+      window.localStorage.removeItem(ACTIVE_DRAFT_KEY);
+    }
+  } catch {
+    // ignore storage errors (e.g. private browsing / wiped storage)
+  }
+}
+
+function hydrateCartFromDraft(draft: DraftOrder, catalog: MenuCatalog): CartEntry[] {
+  const itemMap = new Map<string, MenuItem>();
+  for (const cat of catalog.categories) {
+    for (const item of cat.items) {
+      itemMap.set(item.id, item);
+    }
+  }
+
+  const entries: CartEntry[] = [];
+  for (const line of draft.items) {
+    const menuItem = itemMap.get(line.menuItemId);
+    if (!menuItem) continue;
+    const optionIds = line.modifiers.map((m) => m.optionId);
+    const optionLabels = line.modifiers.map((m) => m.optionName);
+    const modifiersDelta = line.modifiers.reduce((sum, m) => sum + m.priceDelta, 0);
+    const specialInstructions = line.specialInstructions ?? "";
+    entries.push({
+      key: buildCartKey(menuItem.id, optionIds, specialInstructions),
+      item: menuItem,
+      selectedOptionIds: optionIds,
+      selectedOptionLabels: optionLabels,
+      unitPrice: menuItem.basePrice + modifiersDelta,
+      quantity: line.quantity,
+      specialInstructions,
+    });
+  }
+  return entries;
+}
 
 interface GuestMenuClientProps {
   catalog: MenuCatalog;
@@ -53,31 +108,123 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
 
   const [activeDraftCode, setActiveDraftCode] = useState<string | null>(null);
   const [qrTicket, setQrTicket] = useState<DraftQrResponse | null>(null);
+  const [lockedDraft, setLockedDraft] = useState<DraftOrder | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingDraft, setCancellingDraft] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Restore active QR ticket if guest refreshes the page while standing in line
+  const clearDraftAndCart = useCallback(() => {
+    setActiveDraftCode(null);
+    setQrTicket(null);
+    setLockedDraft(null);
+    setCart([]);
+    setCustomerName("");
+    setCustomerNotes("");
+    setError(null);
+    persistActiveDraftCode(null);
+  }, []);
+
+  const enterPostScanThankYou = useCallback((draft: DraftOrder) => {
+    setLockedDraft(draft);
+    setActiveDraftCode(draft.code);
+    setQrTicket(null);
+    setCartDrawerOpen(false);
+    setCustomizingItem(null);
+    setCart([]);
+    setCustomerName("");
+    setCustomerNotes("");
+    setError(null);
+    if (draft.status === "CONVERTED") {
+      // Keep ?order= in the current tab URL, but clear localStorage so scanning the Entrance QR later opens a fresh menu
+      syncOrderCodeToUrl(draft.code);
+      try {
+        window.localStorage.removeItem(ACTIVE_DRAFT_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    } else {
+      persistActiveDraftCode(draft.code);
+    }
+  }, []);
+
+  // Restore active order from URL (?order=...) or localStorage if guest reloads or browser wipes storage
   useEffect(() => {
+    let savedCode: string | null = null;
     try {
-      const savedCode = window.sessionStorage.getItem(ACTIVE_DRAFT_KEY);
-      if (!savedCode) return;
-      fetchPublicDraft(savedCode)
-        .then((res) => {
-          if (res.draft.status === "PENDING") {
-            setActiveDraftCode(res.draft.code);
-            setQrTicket(res);
-          } else {
-            window.sessionStorage.removeItem(ACTIVE_DRAFT_KEY);
-          }
-        })
-        .catch(() => {
-          window.sessionStorage.removeItem(ACTIVE_DRAFT_KEY);
-        });
+      savedCode = new URLSearchParams(window.location.search).get(ORDER_QUERY_PARAM);
+      if (!savedCode) {
+        savedCode = window.localStorage.getItem(ACTIVE_DRAFT_KEY);
+      }
     } catch {
       // ignore storage errors
     }
-  }, []);
+
+    if (!savedCode) return;
+
+    fetchPublicDraft(savedCode)
+      .then((res) => {
+        const { draft } = res;
+        if (draft.status === "CONVERTED" || (draft.status === "PENDING" && draft.scannedAt)) {
+          enterPostScanThankYou(draft);
+        } else if (draft.status === "PENDING") {
+          setActiveDraftCode(draft.code);
+          setOrderType(draft.orderType);
+          setCustomerName(draft.customerName ?? "");
+          setCustomerNotes(draft.customerNotes ?? "");
+          setCart(hydrateCartFromDraft(draft, catalog));
+          setQrTicket(res);
+          persistActiveDraftCode(draft.code);
+        } else {
+          persistActiveDraftCode(null);
+        }
+      })
+      .catch(() => {
+        persistActiveDraftCode(null);
+      });
+  }, [catalog, enterPostScanThankYou]);
+
+  // Poll draft status while an active draft exists until payment is confirmed
+  const isAlreadyPaid = lockedDraft?.status === "CONVERTED";
+
+  useEffect(() => {
+    if (!activeDraftCode || isAlreadyPaid) return;
+
+    let stopped = false;
+    let inFlight = false;
+
+    const checkStatus = async () => {
+      if (stopped || inFlight || document.hidden) return;
+      inFlight = true;
+      try {
+        const res = await fetchPublicDraft(activeDraftCode);
+        if (stopped) return;
+        const { draft } = res;
+        if (draft.status === "CONVERTED" || (draft.status === "PENDING" && draft.scannedAt)) {
+          enterPostScanThankYou(draft);
+        } else if (draft.status === "CANCELLED" || draft.status === "EXPIRED") {
+          clearDraftAndCart();
+        }
+      } catch {
+        // Ignore transient network errors while polling
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(checkStatus, 2500);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void checkStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [activeDraftCode, isAlreadyPaid, clearDraftAndCart, enterPostScanThankYou]);
 
   // Lock background page scrolling while any modal or drawer is open
   // Only lock <html> (not <body>) so sticky headers stay pinned to the viewport
@@ -200,7 +347,17 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
         try {
           result = await updateDraftOrder(activeDraftCode, payload);
         } catch {
-          // If previous draft expired or was converted, create a fresh one
+          // Check whether the draft was already scanned/paid at the cashier before creating a new one
+          const existing = await fetchPublicDraft(activeDraftCode).catch(() => null);
+          if (
+            existing &&
+            (existing.draft.status === "CONVERTED" ||
+              (existing.draft.status === "PENDING" && existing.draft.scannedAt))
+          ) {
+            enterPostScanThankYou(existing.draft);
+            return;
+          }
+          // Otherwise (expired or cancelled), create a fresh draft
           result = await createDraftOrder(payload);
         }
       } else {
@@ -210,11 +367,7 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
       setActiveDraftCode(result.draft.code);
       setQrTicket(result);
       setCartDrawerOpen(false);
-      try {
-        window.sessionStorage.setItem(ACTIVE_DRAFT_KEY, result.draft.code);
-      } catch {
-        // ignore storage errors
-      }
+      persistActiveDraftCode(result.draft.code);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate Order QR.");
     } finally {
@@ -231,18 +384,13 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
       }
     } finally {
       setCancellingDraft(false);
-      setQrTicket(null);
-      setActiveDraftCode(null);
-      setCart([]);
-      setCustomerName("");
-      setCustomerNotes("");
-      setError(null);
-      try {
-        window.sessionStorage.removeItem(ACTIVE_DRAFT_KEY);
-      } catch {
-        // ignore
-      }
+      clearDraftAndCart();
     }
+  }
+
+  function handleEditOrderFromTicket() {
+    setQrTicket(null);
+    setCartDrawerOpen(true);
   }
 
   function scrollToCategory(slug: string) {
@@ -251,6 +399,11 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+  }
+
+  // Once the cashier scans the guest's QR, close the menu & ticket and show the Thank You landing page
+  if (lockedDraft) {
+    return <OrderThankYouView cafeName={settings.cafeName} draft={lockedDraft} />;
   }
 
   return (
@@ -278,8 +431,19 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
                 type="button"
                 onClick={() => {
                   fetchPublicDraft(activeDraftCode)
-                    .then((res) => setQrTicket(res))
-                    .catch(() => setActiveDraftCode(null));
+                    .then((res) => {
+                      if (
+                        res.draft.status === "CONVERTED" ||
+                        (res.draft.status === "PENDING" && res.draft.scannedAt)
+                      ) {
+                        enterPostScanThankYou(res.draft);
+                      } else if (res.draft.status === "PENDING") {
+                        setQrTicket(res);
+                      } else {
+                        clearDraftAndCart();
+                      }
+                    })
+                    .catch(() => clearDraftAndCart());
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-200"
               >
@@ -648,6 +812,8 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
         <OrderQrTicketModal
           ticket={qrTicket}
           cancelling={cancellingDraft}
+          onEditOrder={handleEditOrderFromTicket}
+          onClose={() => setQrTicket(null)}
           onCancelOrder={handleCancelOrder}
         />
       )}

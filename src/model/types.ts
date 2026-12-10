@@ -101,6 +101,7 @@ export interface DraftOrder {
   taxAmount: number;
   totalAmount: number;
   expiresAt: string;
+  scannedAt: string | null;
   createdAt: string;
   items: DraftOrderItem[];
 }
