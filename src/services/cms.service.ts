@@ -114,6 +114,7 @@ export async function updateCmsSettings(payload: {
   serviceChargeBps: number;
   receiptFooterText?: string | null;
   ipWhitelistEnabled?: boolean;
+  ipWhitelistCms?: boolean;
   allowedStaffIps?: string[];
 }): Promise<CmsSettingsResponse> {
   return cmsFetch("/api/cms/settings", {

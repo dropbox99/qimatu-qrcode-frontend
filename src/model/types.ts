@@ -15,6 +15,7 @@ export interface CafeSettings {
   serviceChargeBps: number;
   receiptFooterText: string | null;
   ipWhitelistEnabled?: boolean;
+  ipWhitelistCms?: boolean;
   allowedStaffIps?: string[];
 }
 

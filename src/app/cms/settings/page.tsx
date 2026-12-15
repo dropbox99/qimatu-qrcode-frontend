@@ -22,6 +22,7 @@ export default function CmsSettingsPage() {
     serviceChargePercent: "5",
     receiptFooterText: "",
     ipWhitelistEnabled: false,
+    ipWhitelistCms: false,
     allowedStaffIps: [] as string[],
   });
   const [newIpInput, setNewIpInput] = useState("");
@@ -42,6 +43,7 @@ export default function CmsSettingsPage() {
           serviceChargePercent: String(settings.serviceChargeBps / 100),
           receiptFooterText: settings.receiptFooterText ?? "",
           ipWhitelistEnabled: Boolean(settings.ipWhitelistEnabled),
+          ipWhitelistCms: Boolean(settings.ipWhitelistCms),
           allowedStaffIps: Array.isArray(settings.allowedStaffIps) ? settings.allowedStaffIps : [],
         });
         setCurrentClientIp(res.currentClientIp ?? "");
@@ -91,11 +93,13 @@ export default function CmsSettingsPage() {
         serviceChargeBps,
         receiptFooterText: form.receiptFooterText.trim() || null,
         ipWhitelistEnabled: form.ipWhitelistEnabled,
+        ipWhitelistCms: form.ipWhitelistCms,
         allowedStaffIps: form.allowedStaffIps,
       });
       setForm((prev) => ({
         ...prev,
         ipWhitelistEnabled: Boolean(res.settings.ipWhitelistEnabled),
+        ipWhitelistCms: Boolean(res.settings.ipWhitelistCms),
         allowedStaffIps: Array.isArray(res.settings.allowedStaffIps)
           ? res.settings.allowedStaffIps
           : prev.allowedStaffIps,
@@ -296,9 +300,8 @@ export default function CmsSettingsPage() {
                     Staff Wi-Fi IP Whitelist
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Restrict <strong>Cashier POS (/cashier)</strong> and <strong>CMS (/cms)</strong>{" "}
-                    to your cafe&apos;s staff Wi-Fi IP(s). Guests on 4G/5G can still order at{" "}
-                    <code>/menu</code>.
+                    Restrict <strong>Cashier POS (/cashier)</strong> to your cafe&apos;s staff Wi-Fi
+                    IP(s). Guests on 4G/5G can still order at <code>/menu</code>.
                   </p>
                 </div>
               </div>
@@ -316,6 +319,27 @@ export default function CmsSettingsPage() {
                 <span>{form.ipWhitelistEnabled ? "Enabled" : "Disabled"}</span>
               </label>
             </div>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs">
+              <input
+                type="checkbox"
+                disabled={!canEditSettings || !form.ipWhitelistEnabled}
+                checked={form.ipWhitelistCms}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, ipWhitelistCms: e.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-700 focus:ring-amber-600 disabled:opacity-50"
+              />
+              <div>
+                <span className="font-bold text-slate-800">
+                  Also restrict CMS (<code>/cms</code>) to staff Wi-Fi
+                </span>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Leave unchecked if your cafe uses a dynamic ISP IP — that way the Owner can still
+                  log in and click <strong>+ Add My Current IP</strong> if the router restarts.
+                </p>
+              </div>
+            </label>
 
             {ipWhitelistBypass && (
               <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
@@ -352,6 +376,7 @@ export default function CmsSettingsPage() {
             )}
 
             {form.ipWhitelistEnabled &&
+              form.ipWhitelistCms &&
               currentClientIp &&
               !form.allowedStaffIps.includes(currentClientIp) &&
               !envAllowedStaffIps.includes(currentClientIp) && (
@@ -359,8 +384,9 @@ export default function CmsSettingsPage() {
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                   <span>
                     Warning: Your current IP (<code>{currentClientIp}</code>) is not in the
-                    whitelist. Click <strong>+ Add My Current IP</strong> before saving or you will
-                    be locked out on this network.
+                    whitelist and CMS restriction is checked. Click{" "}
+                    <strong>+ Add My Current IP</strong> before saving or you will be locked out of
+                    CMS on this network.
                   </span>
                 </div>
               )}
