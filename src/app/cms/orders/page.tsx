@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -150,6 +150,7 @@ export default function CmsOrdersPage() {
               <option value="ALL">Pay: All</option>
               <option value="CASH">Cash</option>
               <option value="QRIS">QRIS</option>
+              <option value="EDC">EDC</option>
             </select>
             <select
               value={orderType}
@@ -193,166 +194,215 @@ export default function CmsOrdersPage() {
         )
       )}
 
-      {/* Orders List */}
-      <div className="space-y-3">
-        {loading && !data ? (
-          [0, 1, 2, 3, 4].map((idx) => (
-            <div
-              key={idx}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm"
-            >
-              <div className="flex items-center gap-3">
-                <div className="h-7 w-12 animate-pulse rounded-xl bg-amber-100/80" />
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className="h-4 w-36 animate-pulse rounded bg-slate-200" />
-                    <div className="h-4 w-12 animate-pulse rounded-full bg-slate-100" />
-                    <div className="h-4 w-14 animate-pulse rounded-full bg-slate-100" />
-                  </div>
-                  <div className="h-3 w-52 animate-pulse rounded bg-slate-100" />
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="h-4 w-20 animate-pulse rounded bg-slate-200" />
-                <div className="h-8 w-20 animate-pulse rounded-lg bg-slate-100" />
-              </div>
-            </div>
-          ))
-        ) : data?.orders.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 bg-white py-12 text-center text-sm text-slate-400">
-            No orders match your filters.
-          </div>
-        ) : (
-          data?.orders.map((order) => {
-            const expanded = expandedId === order.id;
-            return (
-              <div
-                key={order.id}
-                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
-              >
-                <div
-                  onClick={() => setExpandedId(expanded ? null : order.id)}
-                  className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-5 py-4 hover:bg-slate-50/70"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="rounded-xl bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-900">
-                      {order.queueLabel}
-                    </span>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-extrabold text-slate-900">
-                          {order.orderNumber}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            order.paymentStatus === "PAID"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : order.paymentStatus === "PENDING"
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-rose-100 text-rose-700"
-                          }`}
-                        >
-                          {order.paymentStatus}
-                        </span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                          {order.paymentMethod}
-                        </span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {order.orderType === "DINE_IN" ? "Dine-In" : "Take-Away"}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {order.customerName || "Walk-in Guest"} ·{" "}
-                        {new Date(order.createdAt).toLocaleString()} · {order.items.length} line(s)
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-extrabold text-slate-900">
-                      {formatMoney(order.totalAmount, currency)}
-                    </span>
-                    {order.paymentStatus === "PAID" && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleViewOutputs(order.orderNumber);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+      {/* Orders Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Queue</th>
+                <th className="px-4 py-3">Order #</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Date & Time</th>
+                <th className="px-4 py-3">Type</th>
+                <th className="px-4 py-3">Payment</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-center">Items</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading && !data ? (
+                [0, 1, 2, 3, 4].map((idx) => (
+                  <tr key={idx}>
+                    <td className="px-4 py-3.5">
+                      <div className="h-6 w-12 animate-pulse rounded-lg bg-amber-100/80" />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="h-4 w-32 animate-pulse rounded bg-slate-200" />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="h-4 w-24 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="h-4 w-28 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="h-5 w-14 animate-pulse rounded-full bg-slate-100" />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="h-5 w-12 animate-pulse rounded-full bg-slate-100" />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="h-5 w-12 animate-pulse rounded-full bg-slate-100" />
+                    </td>
+                    <td className="px-4 py-3.5 text-center">
+                      <div className="mx-auto h-4 w-6 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="ml-auto h-4 w-20 animate-pulse rounded bg-slate-200" />
+                    </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="ml-auto h-7 w-20 animate-pulse rounded-lg bg-slate-100" />
+                    </td>
+                  </tr>
+                ))
+              ) : data?.orders.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-400">
+                    No orders match your filters.
+                  </td>
+                </tr>
+              ) : (
+                data?.orders.map((order) => {
+                  const expanded = expandedId === order.id;
+                  return (
+                    <Fragment key={order.id}>
+                      <tr
+                        onClick={() => setExpandedId(expanded ? null : order.id)}
+                        className={`cursor-pointer transition hover:bg-slate-50/80 ${
+                          expanded ? "bg-amber-50/30" : ""
+                        }`}
                       >
-                        <Printer className="h-3.5 w-3.5" />
-                        Bill / Note
-                      </button>
-                    )}
-                    {expanded ? (
-                      <ChevronUp className="h-4 w-4 text-slate-400" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 text-slate-400" />
-                    )}
-                  </div>
-                </div>
-
-                {expanded && (
-                  <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
-                    <div className="space-y-2">
-                      {order.items.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-start justify-between gap-3 rounded-xl bg-white px-3.5 py-2.5 text-xs"
-                        >
-                          <div>
-                            <p className="font-bold text-slate-900">
-                              {item.quantity}× {item.name}
-                            </p>
-                            {item.modifiers.length > 0 && (
-                              <p className="mt-0.5 text-[11px] text-slate-500">
-                                {item.modifiers
-                                  .map((m) =>
-                                    m.priceDelta > 0
-                                      ? `${m.optionName} (+${formatMoney(m.priceDelta, currency)})`
-                                      : m.optionName
-                                  )
-                                  .join(", ")}
-                              </p>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span className="rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-extrabold text-amber-900">
+                            {order.queueLabel}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-extrabold text-slate-900">
+                          {order.orderNumber}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 font-medium text-slate-700">
+                          {order.customerName || "Walk-in Guest"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">
+                          {new Date(order.createdAt).toLocaleString()}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {order.orderType === "DINE_IN" ? "Dine-In" : "Take-Away"}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                            {order.paymentMethod}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              order.paymentStatus === "PAID"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : order.paymentStatus === "PENDING"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-rose-100 text-rose-700"
+                            }`}
+                          >
+                            {order.paymentStatus}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-center font-semibold text-slate-600">
+                          {order.items.length}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-extrabold text-slate-900">
+                          {formatMoney(order.totalAmount, currency)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {order.paymentStatus === "PAID" && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleViewOutputs(order.orderNumber);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                <Printer className="h-3 w-3" />
+                                Bill / Note
+                              </button>
                             )}
-                            {item.specialInstructions && (
-                              <p className="mt-0.5 text-[11px] italic text-amber-800">
-                                Note: {item.specialInstructions}
-                              </p>
-                            )}
+                            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400">
+                              {expanded ? (
+                                <ChevronUp className="h-4 w-4" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4" />
+                              )}
+                            </span>
                           </div>
-                          <span className="shrink-0 font-bold text-slate-800">
-                            {formatMoney(item.lineTotal, currency)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                        </td>
+                      </tr>
 
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-600">
-                      <div>
-                        <span>Draft: {order.draftCode}</span>
-                        {order.customerNotes && (
-                          <span className="ml-3 italic text-amber-800">
-                            Order Note: {order.customerNotes}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-3 font-medium">
-                        <span>Subtotal: {formatMoney(order.subtotalAmount, currency)}</span>
-                        <span>Service: {formatMoney(order.serviceChargeAmount, currency)}</span>
-                        <span>Tax: {formatMoney(order.taxAmount, currency)}</span>
-                        <span className="font-extrabold text-slate-900">
-                          Total: {formatMoney(order.totalAmount, currency)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
+                      {expanded && (
+                        <tr className="bg-slate-50/70">
+                          <td colSpan={10} className="px-5 py-4">
+                            <div className="space-y-2">
+                              {order.items.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-white px-3.5 py-2.5 text-xs"
+                                >
+                                  <div>
+                                    <p className="font-bold text-slate-900">
+                                      {item.quantity}× {item.name}
+                                    </p>
+                                    {item.modifiers.length > 0 && (
+                                      <p className="mt-0.5 text-[11px] text-slate-500">
+                                        {item.modifiers
+                                          .map((m) =>
+                                            m.priceDelta > 0
+                                              ? `${m.optionName} (+${formatMoney(m.priceDelta, currency)})`
+                                              : m.optionName
+                                          )
+                                          .join(", ")}
+                                      </p>
+                                    )}
+                                    {item.specialInstructions && (
+                                      <p className="mt-0.5 text-[11px] italic text-amber-800">
+                                        Note: {item.specialInstructions}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 font-bold text-slate-800">
+                                    {formatMoney(item.lineTotal, currency)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-600">
+                              <div>
+                                <span>
+                                  Draft: <strong className="font-mono">{order.draftCode}</strong>
+                                </span>
+                                {order.customerNotes && (
+                                  <span className="ml-3 italic text-amber-800">
+                                    Order Note: {order.customerNotes}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-3 font-medium">
+                                <span>Subtotal: {formatMoney(order.subtotalAmount, currency)}</span>
+                                <span>
+                                  Service: {formatMoney(order.serviceChargeAmount, currency)}
+                                </span>
+                                <span>Tax: {formatMoney(order.taxAmount, currency)}</span>
+                                <span className="font-extrabold text-slate-900">
+                                  Total: {formatMoney(order.totalAmount, currency)}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Pagination */}

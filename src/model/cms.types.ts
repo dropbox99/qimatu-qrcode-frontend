@@ -1,5 +1,8 @@
 import type {
   CafeSettings,
+  DiscountScope,
+  DiscountType,
+  MenuStation,
   ModifierSnapshot,
   OrderType,
   PaymentMethod,
@@ -26,6 +29,7 @@ export interface CmsMenuItem {
   description: string | null;
   imageUrl: string | null;
   basePrice: number;
+  station: MenuStation;
   prepTimeMinutes: number;
   isAvailable: boolean;
   availableForDineIn: boolean;
@@ -48,6 +52,7 @@ export interface CmsModifierOption {
 export interface CmsModifierGroup {
   id: string;
   name: string;
+  station: MenuStation;
   selectionType: "SINGLE" | "MULTIPLE";
   isRequired: boolean;
   minSelections: number;
@@ -167,3 +172,184 @@ export interface CmsSalesAnalyticsResponse {
 }
 
 export type CmsSettings = CafeSettings;
+
+export type CmsRole = string;
+
+export interface ModulePermission {
+  view: boolean;
+  manage: boolean;
+}
+
+export interface RolePermissions {
+  analytics: { view: boolean };
+  orders: { view: boolean };
+  menuKitchen: ModulePermission;
+  menuBarista: ModulePermission;
+  modifiersKitchen: ModulePermission;
+  modifiersBarista: ModulePermission;
+  discounts: ModulePermission;
+  cashierPins: ModulePermission;
+  settings: ModulePermission;
+}
+
+export type PermissionModule = keyof RolePermissions;
+
+export interface CmsRoleRecord {
+  role: string;
+  displayName: string;
+  description: string | null;
+  isSystem: boolean;
+  sortOrder: number;
+  permissions: RolePermissions;
+  userCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RolePermissionsMap = Record<string, RolePermissions>;
+
+export interface CmsAuthUser {
+  id: string;
+  username: string;
+  fullName: string;
+  role: CmsRole;
+}
+
+export interface CmsUser {
+  id: string;
+  username: string;
+  fullName: string;
+  role: CmsRole;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CashierPinRecord {
+  id: string;
+  label: string;
+  pinLength: number;
+  maskedPin: string;
+  isActive: boolean;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DiscountStatus = "ACTIVE" | "SCHEDULED" | "EXPIRED" | "INACTIVE";
+
+export interface CmsDiscountRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  discountType: DiscountType;
+  discountValue: number;
+  scope: DiscountScope;
+  categoryIds: string[];
+  menuItemIds: string[];
+  startsAt: string;
+  endsAt: string;
+  isActive: boolean;
+  status: DiscountStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CmsSalesReportResponse {
+  cafe: {
+    cafeName: string;
+    address: string | null;
+    phone: string | null;
+    currencyCode: string;
+  };
+  range: {
+    from: string;
+    to: string;
+  };
+  generatedAt: string;
+  summary: {
+    totalOrders: number;
+    paidOrders: number;
+    pendingOrders: number;
+    failedOrders: number;
+    grossSubtotal: number;
+    serviceChargeTotal: number;
+    taxTotal: number;
+    netRevenue: number;
+    avgOrderValue: number;
+    totalItemsSold: number;
+  };
+  stationBreakdown: Array<{
+    station: MenuStation;
+    quantitySold: number;
+    revenue: number;
+  }>;
+  paymentBreakdown: Array<{
+    method: PaymentMethod;
+    orders: number;
+    revenue: number;
+  }>;
+  orderTypeBreakdown: Array<{
+    orderType: OrderType;
+    orders: number;
+    revenue: number;
+  }>;
+  dailySummary: Array<{
+    date: string;
+    paidOrders: number;
+    itemsSold: number;
+    subtotal: number;
+    serviceCharge: number;
+    tax: number;
+    totalRevenue: number;
+  }>;
+  itemSales: Array<{
+    menuItemId: string;
+    name: string;
+    station: MenuStation;
+    categoryName: string;
+    quantitySold: number;
+    revenue: number;
+  }>;
+  transactions: Array<{
+    orderNumber: string;
+    queueLabel: string;
+    paidAt: string;
+    customerName: string | null;
+    orderType: OrderType;
+    paymentMethod: PaymentMethod;
+    itemCount: number;
+    subtotalAmount: number;
+    serviceChargeAmount: number;
+    taxAmount: number;
+    totalAmount: number;
+  }>;
+}
+
+export interface CmsOrderArchiveRecord {
+  id: string;
+  fileName: string;
+  periodStart: string;
+  periodEnd: string;
+  orderCount: number;
+  itemCount: number;
+  totalPaidRevenue: number;
+  fileSizeBytes: number;
+  triggerType: "SCHEDULED" | "MANUAL" | string;
+  triggeredBy: string | null;
+  createdAt: string;
+}
+
+export interface CmsOrderArchivesResponse {
+  scheduler: {
+    retentionMonths: number;
+    intervalHours: number;
+    cutoffDate: string;
+    eligibleOrderCount: number;
+    lastCheckAt: string | null;
+    nextCheckAt: string | null;
+    isRunning: boolean;
+  };
+  archives: CmsOrderArchiveRecord[];
+}

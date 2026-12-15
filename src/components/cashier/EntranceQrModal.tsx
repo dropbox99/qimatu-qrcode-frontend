@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Printer, QrCode, X } from "lucide-react";
-import { fetchEntranceQr } from "@/services/api.service";
+import { fetchCmsEntranceQr } from "@/services/cms.service";
 
 interface EntranceQrModalProps {
   onClose: () => void;
@@ -31,7 +31,7 @@ export default function EntranceQrModal({ onClose }: EntranceQrModalProps) {
   useEffect(() => {
     const originMenuUrl =
       typeof window !== "undefined" ? `${window.location.origin}/menu` : undefined;
-    fetchEntranceQr(originMenuUrl)
+    fetchCmsEntranceQr(originMenuUrl)
       .then((res) => setData({ menuUrl: res.menuUrl, qrDataUrl: res.qrDataUrl }))
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load QR"));
   }, []);

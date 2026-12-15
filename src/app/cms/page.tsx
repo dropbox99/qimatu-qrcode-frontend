@@ -222,6 +222,7 @@ export default function CmsSalesAnalyticsPage() {
                 <option value="ALL">All Methods</option>
                 <option value="CASH">Cash</option>
                 <option value="QRIS">QRIS</option>
+                <option value="EDC">EDC</option>
               </select>
             </div>
             <div>

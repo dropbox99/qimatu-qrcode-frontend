@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChefHat,
+  Coffee,
   ImageIcon,
+  Lock,
   Pencil,
   Plus,
   Search,
@@ -11,7 +14,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { useCmsAuth } from "@/components/cms/CmsShell";
 import type { CmsCategory, CmsMenuItem, CmsModifierGroup } from "@/model/cms.types";
+import type { MenuStation } from "@/model/types";
 import {
   createCmsCategory,
   createCmsMenuItem,
@@ -55,6 +60,21 @@ async function compressImageToDataUrl(file: File, maxDimension = 800, quality = 
 }
 
 export default function CmsMenuPage() {
+  const { canView, canManage } = useCmsAuth();
+  const canViewKitchen = canView("menuKitchen");
+  const canViewBarista = canView("menuBarista");
+  const canManageKitchen = canManage("menuKitchen");
+  const canManageBarista = canManage("menuBarista");
+  const canEditMenu = canManageKitchen || canManageBarista;
+  const canManageStation = (station: MenuStation) =>
+    station === "KITCHEN" ? canManageKitchen : canManageBarista;
+  const defaultAllowedStation: MenuStation = canManageKitchen
+    ? "KITCHEN"
+    : canManageBarista
+      ? "BARISTA"
+      : canViewKitchen
+        ? "KITCHEN"
+        : "BARISTA";
   const [tab, setTab] = useState<"items" | "categories">("items");
   const [currency, setCurrency] = useState("IDR");
   const [categories, setCategories] = useState<CmsCategory[]>([]);
@@ -66,6 +86,7 @@ export default function CmsMenuPage() {
 
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [stationFilter, setStationFilter] = useState<"ALL" | MenuStation>("ALL");
 
   // Item Modal state
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -79,6 +100,7 @@ export default function CmsMenuPage() {
     description: "",
     imageUrl: "",
     basePrice: "0",
+    station: "KITCHEN" as MenuStation,
     prepTimeMinutes: "5",
     sortOrder: "0",
     isAvailable: true,
@@ -135,8 +157,8 @@ export default function CmsMenuPage() {
       const [catRes, itemRes, modRes, setRes] = await Promise.all([
         fetchCmsCategories(),
         fetchCmsMenuItems(),
-        fetchCmsModifiers(),
-        fetchCmsSettings(),
+        fetchCmsModifiers().catch(() => ({ groups: [] as CmsModifierGroup[] })),
+        fetchCmsSettings().catch(() => ({ settings: { currencyCode: "IDR" } })),
       ]);
       setCategories(catRes.categories);
       setItems(itemRes.items);
@@ -155,6 +177,7 @@ export default function CmsMenuPage() {
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
+      if (stationFilter !== "ALL" && item.station !== stationFilter) return false;
       if (categoryFilter !== "ALL" && item.categoryId !== categoryFilter) return false;
       if (search.trim()) {
         const q = search.trim().toLowerCase();
@@ -163,10 +186,32 @@ export default function CmsMenuPage() {
       }
       return true;
     });
-  }, [items, categoryFilter, search]);
+  }, [items, stationFilter, categoryFilter, search]);
+
+  const stationModifierGroups = useMemo(
+    () => modifierGroups.filter((g) => g.station === itemForm.station),
+    [modifierGroups, itemForm.station]
+  );
+
+  function handleItemStationChange(nextStation: MenuStation) {
+    const allowedIds = new Set(
+      modifierGroups.filter((g) => g.station === nextStation).map((g) => g.id)
+    );
+    setItemForm((prev) => ({
+      ...prev,
+      station: nextStation,
+      modifierGroupIds: prev.modifierGroupIds.filter((id) => allowedIds.has(id)),
+    }));
+  }
 
   function openNewItemModal() {
     setEditingItem(null);
+    const initialStation: MenuStation =
+      stationFilter === "BARISTA" && canManageBarista
+        ? "BARISTA"
+        : stationFilter === "KITCHEN" && canManageKitchen
+          ? "KITCHEN"
+          : defaultAllowedStation;
     setItemForm({
       categoryId: categories[0]?.id ?? "",
       sku: "",
@@ -174,6 +219,7 @@ export default function CmsMenuPage() {
       description: "",
       imageUrl: "",
       basePrice: "30000",
+      station: initialStation,
       prepTimeMinutes: "5",
       sortOrder: "0",
       isAvailable: true,
@@ -193,6 +239,7 @@ export default function CmsMenuPage() {
       description: item.description ?? "",
       imageUrl: item.imageUrl ?? "",
       basePrice: String(item.basePrice),
+      station: item.station,
       prepTimeMinutes: String(item.prepTimeMinutes),
       sortOrder: String(item.sortOrder),
       isAvailable: item.isAvailable,
@@ -232,6 +279,7 @@ export default function CmsMenuPage() {
         description: itemForm.description.trim() || null,
         imageUrl: itemForm.imageUrl.trim() || null,
         basePrice: Math.max(0, Math.round(Number(itemForm.basePrice) || 0)),
+        station: itemForm.station,
         prepTimeMinutes: Math.max(1, Math.round(Number(itemForm.prepTimeMinutes) || 5)),
         sortOrder: Math.max(0, Math.round(Number(itemForm.sortOrder) || 0)),
         isAvailable: itemForm.isAvailable,
@@ -364,29 +412,38 @@ export default function CmsMenuPage() {
             Create, edit, upload photos, and manage availability for guest menu items
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {tab === "items" ? (
-            <button
-              type="button"
-              onClick={openNewItemModal}
-              disabled={categories.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-800 disabled:opacity-50"
-            >
-              <Plus className="h-4 w-4" />
-              Add Menu Item
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={openNewCatModal}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-800"
-            >
-              <Plus className="h-4 w-4" />
-              Add Category
-            </button>
-          )}
-        </div>
+        {canEditMenu && (
+          <div className="flex items-center gap-2">
+            {tab === "items" ? (
+              <button
+                type="button"
+                onClick={openNewItemModal}
+                disabled={categories.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-800 disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+                Add Menu Item
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openNewCatModal}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-800"
+              >
+                <Plus className="h-4 w-4" />
+                Add Category
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {!canEditMenu && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+          <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+          View-only mode: your role does not have permission to create, edit, or delete menus and categories.
+        </div>
+      )}
 
       {/* Sub-tabs */}
       <div className="flex gap-2 border-b border-slate-200 pb-2">
@@ -428,7 +485,57 @@ export default function CmsMenuPage() {
       {tab === "items" ? (
         <div className="space-y-4">
           {/* Filters */}
-          <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            {canViewKitchen && canViewBarista ? (
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-bold">
+                {(
+                  [
+                    { id: "ALL", label: "All Stations" },
+                    { id: "KITCHEN", label: "Kitchen" },
+                    { id: "BARISTA", label: "Barista" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStationFilter(opt.id)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition ${
+                      stationFilter === opt.id
+                        ? opt.id === "BARISTA"
+                          ? "bg-sky-700 text-white shadow-sm"
+                          : opt.id === "KITCHEN"
+                            ? "bg-orange-600 text-white shadow-sm"
+                            : "bg-slate-900 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {opt.id === "KITCHEN" && <ChefHat className="h-3.5 w-3.5" />}
+                    {opt.id === "BARISTA" && <Coffee className="h-3.5 w-3.5" />}
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                  canViewBarista
+                    ? "bg-sky-100 text-sky-900"
+                    : "bg-orange-100 text-orange-900"
+                }`}
+              >
+                {canViewBarista ? (
+                  <>
+                    <Coffee className="h-3.5 w-3.5" />
+                    Barista Menu Only
+                  </>
+                ) : (
+                  <>
+                    <ChefHat className="h-3.5 w-3.5" />
+                    Kitchen Menu Only
+                  </>
+                )}
+              </span>
+            )}
             <div className="relative flex-1 min-w-[200px]">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -528,10 +635,27 @@ export default function CmsMenuPage() {
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            item.station === "BARISTA"
+                              ? "bg-sky-100 text-sky-800"
+                              : "bg-orange-100 text-orange-800"
+                          }`}
+                        >
+                          {item.station === "BARISTA" ? (
+                            <Coffee className="h-2.5 w-2.5" />
+                          ) : (
+                            <ChefHat className="h-2.5 w-2.5" />
+                          )}
+                          {item.station === "BARISTA" ? "Barista" : "Kitchen"}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => handleToggleAvailability(item)}
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold transition ${
+                          disabled={!canManageStation(item.station)}
+                          onClick={() =>
+                            canManageStation(item.station) && handleToggleAvailability(item)
+                          }
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold transition disabled:cursor-default ${
                             item.isAvailable
                               ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
                               : "bg-rose-100 text-rose-700 hover:bg-rose-200"
@@ -546,24 +670,26 @@ export default function CmsMenuPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditItemModal(item)}
-                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
-                          aria-label={`Edit ${item.name}`}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteItem(item)}
-                          className="rounded-lg border border-slate-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                          aria-label={`Delete ${item.name}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      {canManageStation(item.station) && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditItemModal(item)}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+                            aria-label={`Edit ${item.name}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(item)}
+                            className="rounded-lg border border-slate-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                            aria-label={`Delete ${item.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -609,22 +735,26 @@ export default function CmsMenuPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditCatModal(cat)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCat(cat)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    {canEditMenu ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditCatModal(cat)}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCat(cat)}
+                          className="rounded-lg border border-slate-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">—</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -831,29 +961,87 @@ export default function CmsMenuPage() {
                 </label>
               </div>
 
-              {/* Modifier Groups Assignment */}
+              {/* Station Selector (Kitchen vs Barista) */}
               <div>
-                <label className="block font-semibold text-slate-700">Modifier Groups</label>
-                <div className="mt-1.5 flex flex-wrap gap-2">
-                  {modifierGroups.map((g) => {
-                    const checked = itemForm.modifierGroupIds.includes(g.id);
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => toggleModifierGroupId(g.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                          checked
-                            ? "border-amber-600 bg-amber-50 text-amber-900"
-                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        {checked && <Check className="h-3.5 w-3.5 text-amber-700" />}
-                        {g.name}
-                      </button>
-                    );
-                  })}
+                <label className="block font-semibold text-slate-700">
+                  Preparation Station *
+                </label>
+                <div className="mt-1.5 grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!canManageKitchen}
+                    onClick={() => handleItemStationChange("KITCHEN")}
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      itemForm.station === "KITCHEN"
+                        ? "border-orange-500 bg-orange-50 text-orange-900 ring-1 ring-orange-200"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <ChefHat className="h-4 w-4" />
+                    Kitchen (Food / Pastry)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canManageBarista}
+                    onClick={() => handleItemStationChange("BARISTA")}
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      itemForm.station === "BARISTA"
+                        ? "border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-200"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Coffee className="h-4 w-4" />
+                    Barista (Coffee / Drinks)
+                  </button>
                 </div>
+              </div>
+
+              {/* Modifier Groups Assignment (filtered by station) */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block font-semibold text-slate-700">
+                    {itemForm.station === "BARISTA" ? "Barista Modifiers" : "Kitchen Modifiers"}
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    Only {itemForm.station.toLowerCase()} modifiers are shown
+                  </span>
+                </div>
+                {stationModifierGroups.length === 0 ? (
+                  <p className="mt-1.5 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+                    No {itemForm.station.toLowerCase()} modifier groups yet. Create one in the Modifiers page.
+                  </p>
+                ) : (
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {stationModifierGroups.map((g) => {
+                      const checked = itemForm.modifierGroupIds.includes(g.id);
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => toggleModifierGroupId(g.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                            checked
+                              ? itemForm.station === "BARISTA"
+                                ? "border-sky-600 bg-sky-50 text-sky-900"
+                                : "border-orange-600 bg-orange-50 text-orange-900"
+                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          {checked && (
+                            <Check
+                              className={`h-3.5 w-3.5 ${
+                                itemForm.station === "BARISTA"
+                                  ? "text-sky-700"
+                                  : "text-orange-700"
+                              }`}
+                            />
+                          )}
+                          {g.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 

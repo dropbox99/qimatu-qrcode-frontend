@@ -1,5 +1,7 @@
 export type OrderType = "DINE_IN" | "TAKEAWAY";
-export type PaymentMethod = "CASH" | "QRIS";
+export type MenuStation = "KITCHEN" | "BARISTA";
+export type PaymentMethod = "CASH" | "QRIS" | "EDC";
+export type EdcCardType = "DEBIT" | "CREDIT";
 export type PaymentStatus = "PENDING" | "PAID" | "FAILED" | "EXPIRED";
 export type DraftStatus = "PENDING" | "CONVERTED" | "CANCELLED" | "EXPIRED";
 
@@ -31,6 +33,20 @@ export interface ModifierGroup {
   options: ModifierOption[];
 }
 
+export type DiscountType = "PERCENTAGE" | "FIXED_AMOUNT";
+export type DiscountScope = "ALL_MENU" | "CATEGORIES" | "ITEMS";
+
+export interface AppliedItemDiscount {
+  id: string;
+  name: string;
+  discountType: DiscountType;
+  discountValue: number;
+  discountAmount: number;
+  originalBasePrice: number;
+  discountedBasePrice: number;
+  endsAt: string;
+}
+
 export interface MenuItem {
   id: string;
   categoryId: string;
@@ -39,6 +55,9 @@ export interface MenuItem {
   description: string | null;
   imageUrl: string | null;
   basePrice: number;
+  originalBasePrice?: number;
+  activeDiscount?: AppliedItemDiscount | null;
+  station: MenuStation;
   prepTimeMinutes: number;
   isAvailable: boolean;
   availableForDineIn: boolean;
@@ -134,6 +153,13 @@ export interface OrderSummary {
   createdAt: string;
 }
 
+export interface EdcPaymentDetails {
+  bank: string | null;
+  cardType: string | null;
+  approvalCode: string | null;
+  cardLast4: string | null;
+}
+
 export interface CustomerBillOutput {
   outputType: "CUSTOMER_BILL";
   cafeName: string;
@@ -157,6 +183,7 @@ export interface CustomerBillOutput {
   totalAmount: number;
   cashReceivedAmount: number | null;
   changeAmount: number | null;
+  edcDetails?: EdcPaymentDetails | null;
   items: Array<{
     name: string;
     quantity: number;
@@ -168,8 +195,16 @@ export interface CustomerBillOutput {
   footerText: string | null;
 }
 
+export interface StationNoteItem {
+  name: string;
+  quantity: number;
+  modifiers: string[];
+  specialInstructions: string | null;
+}
+
 export interface KitchenNoteOutput {
   outputType: "KITCHEN_NOTE";
+  station: "KITCHEN";
   cafeName: string;
   orderNumber: string;
   queueNumber: number;
@@ -179,17 +214,28 @@ export interface KitchenNoteOutput {
   customerNotes: string | null;
   paidAt: string;
   totalItemCount: number;
-  items: Array<{
-    name: string;
-    quantity: number;
-    modifiers: string[];
-    specialInstructions: string | null;
-  }>;
+  items: StationNoteItem[];
+}
+
+export interface BaristaNoteOutput {
+  outputType: "BARISTA_NOTE";
+  station: "BARISTA";
+  cafeName: string;
+  orderNumber: string;
+  queueNumber: number;
+  queueLabel: string;
+  orderType: OrderType;
+  customerName: string | null;
+  customerNotes: string | null;
+  paidAt: string;
+  totalItemCount: number;
+  items: StationNoteItem[];
 }
 
 export interface DualOrderOutputs {
   bill: CustomerBillOutput;
-  kitchenNote: KitchenNoteOutput;
+  kitchenNote: KitchenNoteOutput | null;
+  baristaNote: BaristaNoteOutput | null;
 }
 
 export interface QrisChargeData {
@@ -198,6 +244,15 @@ export interface QrisChargeData {
   qrString: string | null;
   qrUrl: string | null;
   qrSvg: string | null;
+  amount: number;
+  expiryTime: string | null;
+  isSimulated: boolean;
+}
+
+export interface EdcTerminalChargeData {
+  edcReferenceId: string;
+  terminalId: string;
+  provider: string;
   amount: number;
   expiryTime: string | null;
   isSimulated: boolean;

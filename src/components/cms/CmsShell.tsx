@@ -1,37 +1,115 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
   Coffee,
-  ExternalLink,
+  FileSpreadsheet,
+  KeyRound,
+  Lock,
   LogOut,
   Menu as MenuIcon,
+  QrCode,
   ReceiptText,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Tag,
+  Users,
   UtensilsCrossed,
   X,
 } from "lucide-react";
+import type { CmsAuthUser, CmsRole, PermissionModule, RolePermissions } from "@/model/cms.types";
 import { checkAdminAuth, loginAdmin, logoutAdmin } from "@/services/cms.service";
+import EntranceQrModal from "@/components/cashier/EntranceQrModal";
 
-const NAV_ITEMS = [
-  { href: "/cms", label: "Sales & Analytics", icon: BarChart3, exact: true },
-  { href: "/cms/orders", label: "Orders & History", icon: ReceiptText, exact: false },
-  { href: "/cms/menu", label: "Menus & Categories", icon: UtensilsCrossed, exact: false },
-  { href: "/cms/modifiers", label: "Modifiers", icon: SlidersHorizontal, exact: false },
-  { href: "/cms/settings", label: "Cafe Settings", icon: Settings, exact: false },
+const FULL_PERMISSIONS: RolePermissions = {
+  analytics: { view: true },
+  orders: { view: true },
+  menuKitchen: { view: true, manage: true },
+  menuBarista: { view: true, manage: true },
+  modifiersKitchen: { view: true, manage: true },
+  modifiersBarista: { view: true, manage: true },
+  discounts: { view: true, manage: true },
+  cashierPins: { view: true, manage: true },
+  settings: { view: true, manage: true },
+};
+
+interface CmsAuthContextValue {
+  user: CmsAuthUser | null;
+  permissions: RolePermissions;
+  canView: (module: PermissionModule) => boolean;
+  canManage: (
+    module:
+      | "menuKitchen"
+      | "menuBarista"
+      | "modifiersKitchen"
+      | "modifiersBarista"
+      | "discounts"
+      | "cashierPins"
+      | "settings"
+  ) => boolean;
+}
+
+const CmsAuthContext = createContext<CmsAuthContextValue>({
+  user: null,
+  permissions: FULL_PERMISSIONS,
+  canView: () => true,
+  canManage: () => true,
+});
+
+export function useCmsAuth(): CmsAuthContextValue {
+  return useContext(CmsAuthContext);
+}
+
+const NAV_ITEMS: Array<{
+  href: string;
+  label: string;
+  icon: typeof BarChart3;
+  exact: boolean;
+  roles?: CmsRole[];
+  permissionModule?: PermissionModule;
+  permissionAny?: PermissionModule[];
+}> = [
+  { href: "/cms", label: "Sales & Analytics", icon: BarChart3, exact: true, permissionModule: "analytics" },
+  { href: "/cms/reports", label: "Sales Report", icon: FileSpreadsheet, exact: false, permissionModule: "analytics" },
+  { href: "/cms/orders", label: "Orders & History", icon: ReceiptText, exact: false, permissionModule: "orders" },
+  {
+    href: "/cms/menu",
+    label: "Menus & Categories",
+    icon: UtensilsCrossed,
+    exact: false,
+    permissionAny: ["menuKitchen", "menuBarista"],
+  },
+  {
+    href: "/cms/modifiers",
+    label: "Modifiers",
+    icon: SlidersHorizontal,
+    exact: false,
+    permissionAny: ["modifiersKitchen", "modifiersBarista"],
+  },
+  {
+    href: "/cms/discounts",
+    label: "Discounts & Promos",
+    icon: Tag,
+    exact: false,
+    permissionModule: "discounts",
+  },
+  { href: "/cms/cashier-pins", label: "Cashier PINs", icon: KeyRound, exact: false, permissionModule: "cashierPins" },
+  { href: "/cms/users", label: "Staff & Roles", icon: Users, exact: false, roles: ["OWNER"] },
+  { href: "/cms/settings", label: "Cafe Settings", icon: Settings, exact: false, permissionModule: "settings" },
 ];
 
 export default function CmsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
-  const [adminName, setAdminName] = useState("admin");
+  const [cmsUser, setCmsUser] = useState<CmsAuthUser | null>(null);
+  const [permissions, setPermissions] = useState<RolePermissions>(FULL_PERMISSIONS);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [entranceQrOpen, setEntranceQrOpen] = useState(false);
 
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
@@ -42,7 +120,19 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
     checkAdminAuth()
       .then((res) => {
         setAuthenticated(res.authenticated);
-        if (res.username) setAdminName(res.username);
+        if (res.user) {
+          setCmsUser(res.user);
+        } else if (res.authenticated && res.username) {
+          setCmsUser({
+            id: "",
+            username: res.username,
+            fullName: res.fullName ?? res.username,
+            role: res.role ?? "SUPERVISOR",
+          });
+        }
+        if (res.permissions) {
+          setPermissions(res.permissions);
+        }
       })
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthChecked(true));
@@ -55,19 +145,62 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
     try {
       const res = await loginAdmin(username, password);
       setAuthenticated(res.authenticated);
-      setAdminName(res.username);
+      setCmsUser(res.user);
+      if (res.permissions) {
+        setPermissions(res.permissions);
+      }
       setPassword("");
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : "Invalid admin credentials.");
+      setLoginError(err instanceof Error ? err.message : "Invalid credentials.");
     } finally {
       setLoggingIn(false);
     }
   }
 
   async function handleLogout() {
-    await logoutAdmin().catch(() => { });
+    await logoutAdmin().catch(() => {});
     setAuthenticated(false);
+    setCmsUser(null);
+    setPermissions(FULL_PERMISSIONS);
   }
+
+  const canView = (mod: PermissionModule) => {
+    if (cmsUser?.role === "OWNER") return true;
+    return Boolean(permissions[mod]?.view);
+  };
+
+  const canManage = (
+    mod:
+      | "menuKitchen"
+      | "menuBarista"
+      | "modifiersKitchen"
+      | "modifiersBarista"
+      | "discounts"
+      | "cashierPins"
+      | "settings"
+  ) => {
+    if (cmsUser?.role === "OWNER") return true;
+    return Boolean(permissions[mod]?.view && permissions[mod]?.manage);
+  };
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (item.roles && (!cmsUser || !item.roles.includes(cmsUser.role))) return false;
+    if (item.permissionModule && !canView(item.permissionModule)) return false;
+    if (item.permissionAny && !item.permissionAny.some((m) => canView(m))) return false;
+    return true;
+  });
+
+  // Route-level access guard based on UI visibility / access permissions
+  const activeNav = NAV_ITEMS.find((item) =>
+    item.exact
+      ? pathname === item.href
+      : pathname === item.href || pathname.startsWith(`${item.href}/`)
+  );
+  const hasPageAccess =
+    !activeNav ||
+    ((!activeNav.roles || (cmsUser && activeNav.roles.includes(cmsUser.role))) &&
+      (!activeNav.permissionModule || canView(activeNav.permissionModule)) &&
+      (!activeNav.permissionAny || activeNav.permissionAny.some((m) => canView(m))));
 
   if (!authChecked) {
     const isOrders = pathname.startsWith("/cms/orders");
@@ -388,21 +521,37 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
+    <CmsAuthContext.Provider value={{ user: cmsUser, permissions, canView, canManage }}>
     <div className="min-h-screen bg-slate-100 lg:flex">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex items-center gap-2.5 border-b border-slate-100 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-700 text-white">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-700 text-white">
             <Coffee className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="text-sm font-extrabold leading-tight text-slate-900">Qimatu CMS</p>
-            <p className="text-[11px] text-slate-500">Signed in as {adminName}</p>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <p className="truncate text-[11px] text-slate-500">
+                {cmsUser?.fullName || cmsUser?.username || "admin"}
+              </p>
+              {cmsUser?.role && (
+                <span
+                  className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                    cmsUser.role === "OWNER"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-sky-100 text-sky-800"
+                  }`}
+                >
+                  {cmsUser.role}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
         <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = item.exact
               ? pathname === item.href
@@ -424,6 +573,14 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="space-y-1.5 border-t border-slate-100 p-3">
+          <button
+            type="button"
+            onClick={() => setEntranceQrOpen(true)}
+            className="flex w-full items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100"
+          >
+            <QrCode className="h-3.5 w-3.5 text-amber-700" />
+            Entrance QR
+          </button>
           {/* <Link
             href="/cashier"
             className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -471,7 +628,7 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
       {mobileNavOpen && (
         <div className="no-print border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
           <div className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = item.exact
                 ? pathname === item.href
@@ -490,7 +647,18 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
               );
             })}
             <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2">
-              <div className="flex gap-3 text-xs font-semibold text-slate-600">
+              <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    setEntranceQrOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                >
+                  <QrCode className="h-3.5 w-3.5 text-amber-700" />
+                  Entrance QR
+                </button>
                 <Link href="/cashier" onClick={() => setMobileNavOpen(false)}>
                   Cashier
                 </Link>
@@ -513,8 +681,31 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-6xl">{children}</div>
+        <div className="mx-auto max-w-6xl">
+          {hasPageAccess ? (
+            children
+          ) : (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center">
+              <Lock className="mx-auto h-8 w-8 text-amber-700" />
+              <h1 className="mt-3 text-lg font-extrabold text-slate-900">Access Restricted</h1>
+              <p className="mt-1 text-sm text-slate-600">
+                Your role (<strong>{cmsUser?.role}</strong>) does not have permission to view this page.
+              </p>
+              {visibleNavItems[0] && (
+                <Link
+                  href={visibleNavItems[0].href}
+                  className="mt-4 inline-flex items-center rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white hover:bg-amber-800"
+                >
+                  Go to {visibleNavItems[0].label}
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
       </main>
+      {/* Entrance QR Poster Modal */}
+      {entranceQrOpen && <EntranceQrModal onClose={() => setEntranceQrOpen(false)} />}
     </div>
+    </CmsAuthContext.Provider>
   );
 }

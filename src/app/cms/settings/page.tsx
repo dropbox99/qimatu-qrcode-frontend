@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Save } from "lucide-react";
+import { Lock, Save } from "lucide-react";
+import { useCmsAuth } from "@/components/cms/CmsShell";
 import { fetchCmsSettings, updateCmsSettings } from "@/services/cms.service";
 
 export default function CmsSettingsPage() {
+  const { canManage } = useCmsAuth();
+  const canEditSettings = canManage("settings");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +130,12 @@ export default function CmsSettingsPage() {
         </p>
       </div>
 
+      {!canEditSettings && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+          <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+          View-only mode: your role does not have permission to update cafe settings.
+        </div>
+      )}
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
           {error}
@@ -239,8 +248,8 @@ export default function CmsSettingsPage() {
           <div className="pt-2">
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-amber-800 disabled:opacity-50"
+              disabled={saving || !canEditSettings}
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
               {saving ? "Saving..." : "Save Settings"}

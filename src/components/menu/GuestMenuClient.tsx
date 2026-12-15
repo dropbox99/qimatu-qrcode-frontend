@@ -558,9 +558,24 @@ export default function GuestMenuClient({ catalog }: GuestMenuClientProps) {
 
                     <div className="mt-4 flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-sm font-extrabold text-amber-700">
-                          {formatMoney(item.basePrice, settings.currencyCode)}
-                        </p>
+                        <div className="flex flex-wrap items-baseline gap-1.5">
+                          <p className="text-sm font-extrabold text-amber-700">
+                            {formatMoney(item.basePrice, settings.currencyCode)}
+                          </p>
+                          {item.activeDiscount && item.originalBasePrice && (
+                            <span className="text-xs font-medium text-slate-400 line-through">
+                              {formatMoney(item.originalBasePrice, settings.currencyCode)}
+                            </span>
+                          )}
+                        </div>
+                        {item.activeDiscount && (
+                          <span className="mt-1 inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                            {item.activeDiscount.name} ·{" "}
+                            {item.activeDiscount.discountType === "PERCENTAGE"
+                              ? `${item.activeDiscount.discountValue}% OFF`
+                              : `${formatMoney(item.activeDiscount.discountAmount, settings.currencyCode)} OFF`}
+                          </span>
+                        )}
                         <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
                           <span className="inline-flex items-center gap-0.5">
                             <Clock className="h-3 w-3" /> {item.prepTimeMinutes}m

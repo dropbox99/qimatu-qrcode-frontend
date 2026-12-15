@@ -7,8 +7,12 @@ import {
   Banknote,
   Camera,
   CheckCircle2,
+  ClipboardList,
   Coffee,
+  CreditCard,
+  Delete,
   History,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
@@ -23,19 +27,25 @@ import {
 import type {
   DraftOrder,
   DualOrderOutputs,
+  EdcCardType,
+  EdcTerminalChargeData,
   OrderSummary,
   PaymentMethod,
   QrisChargeData,
   TodayPaidOrderRecord,
 } from "@/model/types";
 import {
+  cancelPendingEdc,
   checkCashierAuth,
+  confirmSandboxEdc,
   confirmSandboxQris,
   fetchTodayPaidOrders,
+  initiateOrderEdc,
   initiateOrderQris,
   loginCashier,
   logoutCashier,
   payOrderCash,
+  payOrderEdc,
   pollOrderStatus,
   scanDraftOrder,
 } from "@/services/api.service";
@@ -47,16 +57,20 @@ import {
 } from "@/utils/common";
 import CameraQrScannerModal from "./CameraQrScannerModal";
 import DualOutputPrintModal from "./DualOutputPrintModal";
-import EntranceQrModal from "./EntranceQrModal";
+import ManualOrderPosPanel from "./ManualOrderPosPanel";
 
 const CASHIER_ACTIVE_ORDER_KEY = "qimatu_cashier_active_order";
 
 interface PersistedCashierOrder {
   draftCode: string;
+  orderMode?: "SCAN" | "MANUAL";
   paymentMethod: PaymentMethod;
   pendingQrisOrder: OrderSummary | null;
   qrisCharge: QrisChargeData | null;
   midtransConfigured: boolean;
+  pendingEdcOrder?: OrderSummary | null;
+  edcCharge?: EdcTerminalChargeData | null;
+  edcConfigured?: boolean;
 }
 
 function savePersistedCashierOrder(data: PersistedCashierOrder) {
@@ -83,10 +97,19 @@ function loadPersistedCashierOrder(): PersistedCashierOrder | null {
     if (!parsed.draftCode) return null;
     return {
       draftCode: parsed.draftCode,
-      paymentMethod: parsed.paymentMethod === "QRIS" ? "QRIS" : "CASH",
+      orderMode: parsed.orderMode === "MANUAL" ? "MANUAL" : "SCAN",
+      paymentMethod:
+        parsed.paymentMethod === "QRIS"
+          ? "QRIS"
+          : parsed.paymentMethod === "EDC"
+            ? "EDC"
+            : "CASH",
       pendingQrisOrder: parsed.pendingQrisOrder ?? null,
       qrisCharge: parsed.qrisCharge ?? null,
       midtransConfigured: Boolean(parsed.midtransConfigured),
+      pendingEdcOrder: parsed.pendingEdcOrder ?? null,
+      edcCharge: parsed.edcCharge ?? null,
+      edcConfigured: Boolean(parsed.edcConfigured),
     };
   } catch {
     return null;
@@ -98,12 +121,12 @@ export default function CashierMonitorClient() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [cashierName, setCashierName] = useState("");
-  const [loginUser, setLoginUser] = useState("cashier");
-  const [loginPass, setLoginPass] = useState("");
+  const [loginPin, setLoginPin] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
 
   // Scanner & active draft state
+  const [orderMode, setOrderMode] = useState<"SCAN" | "MANUAL">("SCAN");
   const [manualCode, setManualCode] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -112,6 +135,10 @@ export default function CashierMonitorClient() {
   // Payment state
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [cashReceivedInput, setCashReceivedInput] = useState("");
+  const [edcBank, setEdcBank] = useState("BCA");
+  const [edcCardType, setEdcCardType] = useState<EdcCardType>("DEBIT");
+  const [edcApprovalCode, setEdcApprovalCode] = useState("");
+  const [edcCardLast4, setEdcCardLast4] = useState("");
   const [processingPayment, setProcessingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
@@ -119,6 +146,12 @@ export default function CashierMonitorClient() {
   const [pendingQrisOrder, setPendingQrisOrder] = useState<OrderSummary | null>(null);
   const [qrisCharge, setQrisCharge] = useState<QrisChargeData | null>(null);
   const [midtransConfigured, setMidtransConfigured] = useState(false);
+
+  // Active Integrated EDC state
+  const [edcMode, setEdcMode] = useState<"INTEGRATED" | "MANUAL">("INTEGRATED");
+  const [pendingEdcOrder, setPendingEdcOrder] = useState<OrderSummary | null>(null);
+  const [edcCharge, setEdcCharge] = useState<EdcTerminalChargeData | null>(null);
+  const [edcConfigured, setEdcConfigured] = useState(false);
 
   // Dual outputs modal (Bill + Kitchen Note)
   const [activeOutputs, setActiveOutputs] = useState<DualOrderOutputs | null>(null);
@@ -133,7 +166,6 @@ export default function CashierMonitorClient() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyClosing, setHistoryClosing] = useState(false);
   const historyCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [entranceQrOpen, setEntranceQrOpen] = useState(false);
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
 
   useEffect(() => {
@@ -170,12 +202,27 @@ export default function CashierMonitorClient() {
     if (!authenticated || !activeDraft) return;
     savePersistedCashierOrder({
       draftCode: activeDraft.code,
+      orderMode,
       paymentMethod,
       pendingQrisOrder,
       qrisCharge,
       midtransConfigured,
+      pendingEdcOrder,
+      edcCharge,
+      edcConfigured,
     });
-  }, [authenticated, activeDraft, paymentMethod, pendingQrisOrder, qrisCharge, midtransConfigured]);
+  }, [
+    authenticated,
+    activeDraft,
+    orderMode,
+    paymentMethod,
+    pendingQrisOrder,
+    qrisCharge,
+    midtransConfigured,
+    pendingEdcOrder,
+    edcCharge,
+    edcConfigured,
+  ]);
 
   const restorePersistedOrder = useCallback(async () => {
     const saved = loadPersistedCashierOrder();
@@ -190,6 +237,7 @@ export default function CashierMonitorClient() {
       }
 
       setActiveDraft(draft);
+      if (saved.orderMode) setOrderMode(saved.orderMode);
       setPaymentMethod(saved.paymentMethod);
       setCashReceivedInput(String(draft.totalAmount));
 
@@ -212,6 +260,29 @@ export default function CashierMonitorClient() {
           }
         } catch {
           // Keep draft loaded even if QRIS status check fails
+        }
+      }
+
+      if (saved.pendingEdcOrder) {
+        try {
+          const statusRes = await pollOrderStatus(saved.pendingEdcOrder.orderNumber);
+          if (statusRes.order.paymentStatus === "PAID" && statusRes.outputs) {
+            clearPersistedCashierOrder();
+            setActiveDraft(null);
+            setPendingEdcOrder(null);
+            setEdcCharge(null);
+            setActiveOutputs(statusRes.outputs);
+            loadTodayOrders();
+            return;
+          }
+          if (statusRes.order.paymentStatus === "PENDING") {
+            setEdcMode("INTEGRATED");
+            setPendingEdcOrder(statusRes.order);
+            setEdcCharge(saved.edcCharge ?? null);
+            setEdcConfigured(Boolean(saved.edcConfigured));
+          }
+        } catch {
+          // Keep draft loaded even if EDC status check fails
         }
       }
     } catch {
@@ -244,6 +315,8 @@ export default function CashierMonitorClient() {
     setPaymentError(null);
     setPendingQrisOrder(null);
     setQrisCharge(null);
+    setPendingEdcOrder(null);
+    setEdcCharge(null);
 
     try {
       const { draft } = await scanDraftOrder(code);
@@ -276,7 +349,7 @@ export default function CashierMonitorClient() {
 
   // Global Hardware QR Scanner Listener (USB/Bluetooth HID keyboard wedge)
   useEffect(() => {
-    if (!authenticated || activeOutputs || historyOpen || entranceQrOpen || cameraScannerOpen) return;
+    if (!authenticated || activeOutputs || historyOpen || cameraScannerOpen) return;
 
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -313,7 +386,7 @@ export default function CashierMonitorClient() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [authenticated, activeOutputs, historyOpen, entranceQrOpen, cameraScannerOpen, handleLoadDraftCode]);
+  }, [authenticated, activeOutputs, historyOpen, cameraScannerOpen, handleLoadDraftCode]);
 
   // Poll Midtrans QRIS status every 2.5s while waiting for guest QRIS payment
   useEffect(() => {
@@ -345,22 +418,74 @@ export default function CashierMonitorClient() {
     return () => clearInterval(interval);
   }, [pendingQrisOrder, loadTodayOrders]);
 
+  // Poll Integrated EDC terminal status every 2.5s while waiting for card tap/approval
+  useEffect(() => {
+    if (!pendingEdcOrder || pendingEdcOrder.paymentStatus !== "PENDING") return;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await pollOrderStatus(pendingEdcOrder.orderNumber);
+        if (res.order.paymentStatus === "PAID" && res.outputs) {
+          clearPersistedCashierOrder();
+          setPendingEdcOrder(null);
+          setEdcCharge(null);
+          setActiveDraft(null);
+          setActiveOutputs(res.outputs);
+          loadTodayOrders();
+        } else if (
+          res.order.paymentStatus === "EXPIRED" ||
+          res.order.paymentStatus === "FAILED"
+        ) {
+          setPendingEdcOrder(null);
+          setEdcCharge(null);
+          setPaymentError(
+            `EDC payment ${res.order.paymentStatus.toLowerCase()}. Please retry on the terminal.`
+          );
+        }
+      } catch {
+        // retry on next tick
+      }
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [pendingEdcOrder, loadTodayOrders]);
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
+    if (!/^\d{4}$/.test(loginPin.trim())) {
+      setLoginError("Please enter a valid 4-digit PIN.");
+      return;
+    }
     setLoggingIn(true);
     setLoginError(null);
     try {
-      const res = await loginCashier(loginUser, loginPass);
+      const res = await loginCashier(loginPin.trim());
       setAuthenticated(res.authenticated);
-      setCashierName(res.username);
-      setLoginPass("");
+      setCashierName(res.cashier?.label ?? res.username);
+      setLoginPin("");
       loadTodayOrders();
       restorePersistedOrder();
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : "Login failed.");
+      setLoginError(err instanceof Error ? err.message : "Invalid cashier PIN.");
+      setLoginPin("");
     } finally {
       setLoggingIn(false);
     }
+  }
+
+  function handlePinDigit(digit: string) {
+    setLoginError(null);
+    setLoginPin((prev) => (prev.length < 4 ? `${prev}${digit}` : prev));
+  }
+
+  function handlePinBackspace() {
+    setLoginError(null);
+    setLoginPin((prev) => prev.slice(0, -1));
+  }
+
+  function handlePinClear() {
+    setLoginError(null);
+    setLoginPin("");
   }
 
   async function handleLogout() {
@@ -370,6 +495,8 @@ export default function CashierMonitorClient() {
     setActiveDraft(null);
     setPendingQrisOrder(null);
     setQrisCharge(null);
+    setPendingEdcOrder(null);
+    setEdcCharge(null);
   }
 
   async function handlePayCash() {
@@ -391,6 +518,90 @@ export default function CashierMonitorClient() {
       loadTodayOrders();
     } catch (err) {
       setPaymentError(err instanceof Error ? err.message : "Cash payment failed.");
+    } finally {
+      setProcessingPayment(false);
+    }
+  }
+
+  async function handlePayEdc() {
+    if (!activeDraft) return;
+    if (edcCardLast4.trim().length > 0 && !/^\d{4}$/.test(edcCardLast4.trim())) {
+      setPaymentError("Last 4 card digits must be exactly 4 numbers (or leave blank).");
+      return;
+    }
+
+    setProcessingPayment(true);
+    setPaymentError(null);
+    try {
+      const res = await payOrderEdc({
+        draftCode: activeDraft.code,
+        edcBank: edcBank.trim() || null,
+        edcCardType,
+        edcApprovalCode: edcApprovalCode.trim() || null,
+        edcCardLast4: edcCardLast4.trim() || null,
+      });
+      clearPersistedCashierOrder();
+      setActiveDraft(null);
+      setCashReceivedInput("");
+      setEdcApprovalCode("");
+      setEdcCardLast4("");
+      setActiveOutputs(res.outputs);
+      loadTodayOrders();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "EDC payment failed.");
+    } finally {
+      setProcessingPayment(false);
+    }
+  }
+
+  async function handleStartEdc() {
+    if (!activeDraft) return;
+    setProcessingPayment(true);
+    setPaymentError(null);
+    try {
+      const res = await initiateOrderEdc(activeDraft.code);
+      setPendingEdcOrder(res.order);
+      setEdcCharge(res.edc);
+      setEdcConfigured(res.edcConfigured);
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Failed to send order to EDC terminal.");
+    } finally {
+      setProcessingPayment(false);
+    }
+  }
+
+  async function handleConfirmSandboxEdc() {
+    if (!pendingEdcOrder) return;
+    setProcessingPayment(true);
+    setPaymentError(null);
+    try {
+      const res = await confirmSandboxEdc(pendingEdcOrder.orderNumber, {
+        edcBank: edcBank.trim() || "BCA",
+        edcCardType,
+      });
+      clearPersistedCashierOrder();
+      setPendingEdcOrder(null);
+      setEdcCharge(null);
+      setActiveDraft(null);
+      setActiveOutputs(res.outputs);
+      loadTodayOrders();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Failed to simulate EDC approval.");
+    } finally {
+      setProcessingPayment(false);
+    }
+  }
+
+  async function handleCancelPendingEdc() {
+    if (!pendingEdcOrder) return;
+    setProcessingPayment(true);
+    setPaymentError(null);
+    try {
+      await cancelPendingEdc(pendingEdcOrder.orderNumber);
+      setPendingEdcOrder(null);
+      setEdcCharge(null);
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Failed to cancel EDC request.");
     } finally {
       setProcessingPayment(false);
     }
@@ -436,6 +647,8 @@ export default function CashierMonitorClient() {
     setActiveDraft(null);
     setPendingQrisOrder(null);
     setQrisCharge(null);
+    setPendingEdcOrder(null);
+    setEdcCharge(null);
     setScanError(null);
     setPaymentError(null);
     setCashReceivedInput("");
@@ -456,59 +669,105 @@ export default function CashierMonitorClient() {
           onSubmit={handleLogin}
           className="w-full max-w-sm rounded-3xl bg-white p-7 shadow-2xl"
         >
-          <div className="mb-6 flex flex-col items-center text-center">
+          <div className="mb-5 flex flex-col items-center text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-700 text-white shadow">
               <Coffee className="h-6 w-6" />
             </div>
             <h1 className="mt-3 text-xl font-extrabold text-slate-900">Qimatu Cashier POS</h1>
             <p className="mt-1 text-xs text-slate-500">
-              Sign in to scan guest order QR codes and process payments.
+              Enter your cashier PIN to scan guest order QR codes and process payments.
             </p>
           </div>
 
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700">Username</label>
-              <input
-                type="text"
-                required
-                value={loginUser}
-                onChange={(e) => setLoginUser(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700">Passcode / Password</label>
+              <label className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  <KeyRound className="h-3.5 w-3.5 text-amber-700" />
+                  Cashier PIN
+                </span>
+                <span className="font-normal text-slate-400">4 digits</span>
+              </label>
               <input
                 type="password"
+                inputMode="numeric"
+                pattern="\d{4}"
+                autoComplete="one-time-code"
+                autoFocus
+                minLength={4}
+                maxLength={4}
                 required
-                value={loginPass}
-                onChange={(e) => setLoginPass(e.target.value)}
-                placeholder="Enter cashier password"
-                className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                value={loginPin}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                  setLoginError(null);
+                  setLoginPin(digits);
+                }}
+                placeholder="••••"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.45em] text-slate-900 placeholder:tracking-[0.35em] placeholder:text-slate-300 focus:border-amber-600 focus:bg-white focus:outline-none"
               />
+            </div>
+
+            {/* Touch-friendly numeric keypad */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  disabled={loggingIn}
+                  onClick={() => handlePinDigit(digit)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 py-3 text-lg font-bold text-slate-800 transition hover:bg-slate-100 active:scale-95 disabled:opacity-50"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={loggingIn || loginPin.length === 0}
+                onClick={handlePinClear}
+                className="rounded-xl border border-slate-200 bg-slate-50 py-3 text-xs font-bold uppercase tracking-wide text-slate-500 transition hover:bg-slate-100 active:scale-95 disabled:opacity-40"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={loggingIn}
+                onClick={() => handlePinDigit("0")}
+                className="rounded-xl border border-slate-200 bg-slate-50 py-3 text-lg font-bold text-slate-800 transition hover:bg-slate-100 active:scale-95 disabled:opacity-50"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                disabled={loggingIn || loginPin.length === 0}
+                onClick={handlePinBackspace}
+                aria-label="Backspace"
+                className="flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 py-3 text-slate-600 transition hover:bg-slate-100 active:scale-95 disabled:opacity-40"
+              >
+                <Delete className="h-5 w-5" />
+              </button>
             </div>
           </div>
 
           {loginError && (
-            <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-center text-xs font-medium text-rose-700">
               {loginError}
             </p>
           )}
 
           <button
             type="submit"
-            disabled={loggingIn}
-            className="mt-5 w-full rounded-xl bg-amber-700 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-amber-800 disabled:opacity-50"
+            disabled={loggingIn || loginPin.length !== 4}
+            className="mt-5 w-full rounded-xl bg-amber-700 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-amber-800 disabled:opacity-50"
           >
-            {loggingIn ? "Signing in..." : "Open Cashier Monitor"}
+            {loggingIn ? "Verifying PIN..." : "Open Cashier Monitor"}
           </button>
 
-          <div className="mt-4 text-center">
+          {/* <div className="mt-4 text-center">
             <Link href="/menu" className="text-xs font-semibold text-slate-500 hover:text-amber-700">
               ← Back to Guest Menu
             </Link>
-          </div>
+          </div> */}
         </form>
       </div>
     );
@@ -553,15 +812,6 @@ export default function CashierMonitorClient() {
               {formatMoney(todaySummary.totalRevenue, todaySummary.currencyCode)}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setEntranceQrOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
-            >
-              <QrCode className="h-4 w-4" />
-              Entrance QR
-            </button>
-
             {/* <Link
               href="/cms"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
@@ -582,7 +832,43 @@ export default function CashierMonitorClient() {
       </header>
 
       <main className="no-print mx-auto max-w-6xl space-y-5 px-4 py-6">
-        {/* Hardware QR Scanner Bar */}
+        {/* Order Entry Mode Switcher (Scan Guest QR vs Manual Walk-In POS) */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setOrderMode("SCAN")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                orderMode === "SCAN"
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              }`}
+            >
+              <ScanLine className="h-4 w-4" />
+              Scan Guest QR
+            </button>
+            <button
+              type="button"
+              onClick={() => setOrderMode("MANUAL")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                orderMode === "MANUAL"
+                  ? "bg-amber-700 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" />
+              Manual POS Order
+            </button>
+          </div>
+          {orderMode === "MANUAL" && !activeDraft && (
+            <p className="text-xs font-medium text-slate-500">
+              Pick items directly for walk-in guests, then proceed to Cash or QRIS payment.
+            </p>
+          )}
+        </div>
+
+        {/* Hardware QR Scanner Bar (shown only in Scan Guest QR mode) */}
+        {orderMode === "SCAN" && (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <form
             onSubmit={(e) => {
@@ -627,6 +913,7 @@ export default function CashierMonitorClient() {
             </div>
           )}
         </section>
+        )}
 
         {/* Main Workspace: Loading Skeleton, Empty State, OR Active Read-Only Order + Payment */}
         {scanning ? (
@@ -695,6 +982,12 @@ export default function CashierMonitorClient() {
               <span>Loading order, please wait...</span>
             </div>
           </div>
+        ) : !activeDraft && orderMode === "MANUAL" ? (
+          <ManualOrderPosPanel
+            onDraftCreated={async (draftCode) => {
+              await handleLoadDraftCode(draftCode);
+            }}
+          />
         ) : !activeDraft ? (
           <div className="flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-slate-300 bg-white/70 px-6 py-20 text-center">
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
@@ -707,6 +1000,14 @@ export default function CashierMonitorClient() {
               Point the hardware QR scanner at the guest&apos;s phone screen — the order will load
               automatically here with no clicking needed.
             </p>
+            <button
+              type="button"
+              onClick={() => setOrderMode("MANUAL")}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100"
+            >
+              <ClipboardList className="h-4 w-4" />
+              Or Take Manual Walk-In Order
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -830,17 +1131,17 @@ export default function CashierMonitorClient() {
               </div>
 
               {/* Payment Method Tabs */}
-              <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1">
+              <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
                 <button
                   type="button"
-                  disabled={Boolean(pendingQrisOrder)}
+                  disabled={Boolean(pendingQrisOrder || pendingEdcOrder)}
                   onClick={() => {
                     setPaymentMethod("CASH");
                     setPaymentError(null);
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${paymentMethod === "CASH"
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-500 hover:text-slate-700"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition sm:text-sm ${paymentMethod === "CASH"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-700"
                     }`}
                 >
                   <Banknote className="h-4 w-4 text-emerald-600" />
@@ -848,19 +1149,278 @@ export default function CashierMonitorClient() {
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(pendingEdcOrder)}
                   onClick={() => {
                     setPaymentMethod("QRIS");
                     setPaymentError(null);
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${paymentMethod === "QRIS"
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-500 hover:text-slate-700"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition sm:text-sm ${paymentMethod === "QRIS"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-700"
                     }`}
                 >
                   <QrCode className="h-4 w-4 text-indigo-600" />
                   QRIS
                 </button>
+                <button
+                  type="button"
+                  disabled={Boolean(pendingQrisOrder)}
+                  onClick={() => {
+                    setPaymentMethod("EDC");
+                    setPaymentError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition sm:text-sm ${paymentMethod === "EDC"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-700"
+                    }`}
+                >
+                  <CreditCard className="h-4 w-4 text-sky-600" />
+                  EDC
+                </button>
               </div>
+
+              {/* EDC PANEL (Integrated Terminal + Standalone Manual Fallback) */}
+              {paymentMethod === "EDC" && (
+                <div className="mt-4 space-y-3">
+                  {edcMode === "INTEGRATED" ? (
+                    <>
+                      {!edcCharge ? (
+                        <>
+                          <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
+                            Send{" "}
+                            <strong className="font-extrabold">
+                              {formatMoney(activeDraft.totalAmount, activeDraft.currencyCode)}
+                            </strong>{" "}
+                            directly to the connected EDC terminal. Once the guest taps/inserts
+                            their card and the bank approves, receipts print automatically.
+                          </div>
+
+                          {paymentError && (
+                            <div className="flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                              <AlertCircle className="h-4 w-4 shrink-0" />
+                              <span>{paymentError}</span>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={processingPayment}
+                            onClick={handleStartEdc}
+                            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 py-3.5 text-sm font-extrabold text-white shadow-sm hover:bg-sky-700 disabled:opacity-50"
+                          >
+                            {processingPayment ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                                Sending to EDC Terminal...
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="h-5 w-5" />
+                                Send to EDC Terminal
+                              </>
+                            )}
+                          </button>
+
+                          <div className="text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEdcMode("MANUAL");
+                                setPaymentError(null);
+                              }}
+                              className="text-xs font-semibold text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline"
+                            >
+                              Switch to Standalone / Manual EDC
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 text-center">
+                          <div className="flex items-center justify-center gap-2 text-xs font-bold text-sky-800">
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                            <span>Waiting for Card Tap on EDC Terminal...</span>
+                          </div>
+
+                          <div className="mx-auto mt-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-sky-600 shadow-sm">
+                            <CreditCard className="h-7 w-7 animate-pulse" />
+                          </div>
+
+                          <p className="mt-2.5 text-lg font-black text-slate-900">
+                            {formatMoney(edcCharge.amount, activeDraft.currencyCode)}
+                          </p>
+                          <p className="mt-1 font-mono text-[11px] text-slate-500">
+                            Terminal: {edcCharge.terminalId} · Ref: {edcCharge.edcReferenceId}
+                          </p>
+                          <p className="mt-1 text-[11px] text-sky-700">
+                            Auto-confirming once the EDC machine approves the card.
+                          </p>
+
+                          {paymentError && (
+                            <div className="mt-3 flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-left text-xs font-semibold text-rose-700">
+                              <AlertCircle className="h-4 w-4 shrink-0" />
+                              <span>{paymentError}</span>
+                            </div>
+                          )}
+
+                          {(!edcConfigured || edcCharge.isSimulated) && (
+                            <div className="mt-3 space-y-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3">
+                              <p className="text-[11px] font-semibold text-amber-800">
+                                Sandbox Mode (EDC provider credentials not yet configured)
+                              </p>
+                              <button
+                                type="button"
+                                disabled={processingPayment}
+                                onClick={handleConfirmSandboxEdc}
+                                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                {processingPayment
+                                  ? "Confirming..."
+                                  : "Simulate EDC Approved (Sandbox)"}
+                              </button>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={processingPayment}
+                            onClick={handleCancelPendingEdc}
+                            className="mt-3 w-full rounded-xl border border-slate-200 bg-white py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 hover:text-rose-700 disabled:opacity-50"
+                          >
+                            Cancel EDC Request
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
+                        Enter{" "}
+                        <strong className="font-extrabold">
+                          {formatMoney(activeDraft.totalAmount, activeDraft.currencyCode)}
+                        </strong>{" "}
+                        on your standalone EDC machine, wait for the <strong>APPROVED</strong> slip,
+                        then confirm below.
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700">
+                          EDC Bank / Machine
+                        </label>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {["BCA", "Mandiri", "BRI", "BNI", "CIMB", "Other"].map((bank) => (
+                            <button
+                              key={bank}
+                              type="button"
+                              onClick={() => setEdcBank(bank)}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                                edcBank === bank
+                                  ? "border-sky-600 bg-sky-50 text-sky-900"
+                                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                              }`}
+                            >
+                              {bank}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700">Card Type</label>
+                        <div className="mt-1.5 grid grid-cols-2 gap-2">
+                          {(["DEBIT", "CREDIT"] as const).map((ct) => (
+                            <button
+                              key={ct}
+                              type="button"
+                              onClick={() => setEdcCardType(ct)}
+                              className={`rounded-xl border py-2 text-xs font-bold transition ${
+                                edcCardType === ct
+                                  ? "border-sky-600 bg-sky-50 text-sky-900"
+                                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                              }`}
+                            >
+                              {ct === "DEBIT" ? "Debit Card" : "Credit Card"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700">
+                            Approval / Ref Code{" "}
+                            <span className="font-normal text-slate-400">(opt.)</span>
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={64}
+                            value={edcApprovalCode}
+                            onChange={(e) => setEdcApprovalCode(e.target.value.toUpperCase())}
+                            placeholder="e.g. 123456"
+                            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs font-bold text-slate-900 focus:border-sky-600 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700">
+                            Last 4 Digits{" "}
+                            <span className="font-normal text-slate-400">(opt.)</span>
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={edcCardLast4}
+                            onChange={(e) =>
+                              setEdcCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))
+                            }
+                            placeholder="e.g. 4321"
+                            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs font-bold text-slate-900 focus:border-sky-600 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {paymentError && (
+                        <div className="flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                          <AlertCircle className="h-4 w-4 shrink-0" />
+                          <span>{paymentError}</span>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={processingPayment}
+                        onClick={handlePayEdc}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3.5 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {processingPayment ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Processing...
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="h-4 w-4" />
+                            Confirm EDC Paid &amp; Generate Outputs
+                          </>
+                        )}
+                      </button>
+
+                      <div className="text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEdcMode("INTEGRATED");
+                            setPaymentError(null);
+                          }}
+                          className="text-xs font-semibold text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline"
+                        >
+                          Back to Integrated EDC Terminal
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* CASH PANEL */}
               {paymentMethod === "CASH" && (
@@ -1004,9 +1564,6 @@ export default function CashierMonitorClient() {
         />
       )}
 
-      {/* Entrance QR Poster Modal */}
-      {entranceQrOpen && <EntranceQrModal onClose={() => setEntranceQrOpen(false)} />}
-
       {/* Live Camera QR Scanner Modal */}
       {cameraScannerOpen && (
         <CameraQrScannerModal
@@ -1022,15 +1579,13 @@ export default function CashierMonitorClient() {
       {historyOpen && (
         <div
           onClick={() => closeHistoryModal()}
-          className={`${
-            historyClosing ? "animate-modal-backdrop-out" : "animate-modal-backdrop"
-          } fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4`}
+          className={`${historyClosing ? "animate-modal-backdrop-out" : "animate-modal-backdrop"
+            } fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`${
-              historyClosing ? "animate-modal-fade-out" : "animate-modal-fade-in"
-            } flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl`}
+            className={`${historyClosing ? "animate-modal-fade-out" : "animate-modal-fade-in"
+              } flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl`}
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>

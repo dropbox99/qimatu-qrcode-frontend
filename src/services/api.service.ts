@@ -2,6 +2,8 @@ import type {
   DraftOrder,
   DraftQrResponse,
   DualOrderOutputs,
+  EdcCardType,
+  EdcTerminalChargeData,
   MenuCatalog,
   OrderSummary,
   OrderType,
@@ -77,19 +79,24 @@ export async function cancelPublicDraft(code: string): Promise<{ cancelled: bool
 }
 
 // Cashier APIs
-export async function checkCashierAuth(): Promise<{ authenticated: boolean; username?: string }> {
-  return apiFetch<{ authenticated: boolean; username?: string }>("/api/cashier/me", {
+export async function checkCashierAuth(): Promise<{
+  authenticated: boolean;
+  username?: string;
+  cashier?: { id: string; label: string };
+}> {
+  return apiFetch("/api/cashier/me", {
     cache: "no-store",
   });
 }
 
-export async function loginCashier(
-  username: string,
-  password: string
-): Promise<{ authenticated: boolean; username: string }> {
-  return apiFetch<{ authenticated: boolean; username: string }>("/api/cashier/login", {
+export async function loginCashier(pin: string): Promise<{
+  authenticated: boolean;
+  username: string;
+  cashier: { id: string; label: string };
+}> {
+  return apiFetch("/api/cashier/login", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ pin }),
   });
 }
 
@@ -109,11 +116,70 @@ export async function payOrderCash(
 ): Promise<{
   order: OrderSummary;
   outputs: DualOrderOutputs;
-  printerStatus: { cashierPrinter: string; kitchenPrinter: string };
+  printerStatus: { cashierPrinter: string; kitchenPrinter: string; baristaPrinter?: string };
 }> {
   return apiFetch("/api/cashier/orders/cash", {
     method: "POST",
     body: JSON.stringify({ draftCode, cashReceivedAmount }),
+  });
+}
+
+export async function payOrderEdc(payload: {
+  draftCode: string;
+  edcBank?: string | null;
+  edcCardType?: EdcCardType | null;
+  edcApprovalCode?: string | null;
+  edcCardLast4?: string | null;
+}): Promise<{
+  order: OrderSummary;
+  outputs: DualOrderOutputs;
+  printerStatus: { cashierPrinter: string; kitchenPrinter: string; baristaPrinter?: string };
+}> {
+  return apiFetch("/api/cashier/orders/edc", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function initiateOrderEdc(
+  draftCode: string,
+  terminalId?: string
+): Promise<{
+  order: OrderSummary;
+  edc: EdcTerminalChargeData;
+  edcConfigured: boolean;
+}> {
+  return apiFetch("/api/cashier/orders/edc/initiate", {
+    method: "POST",
+    body: JSON.stringify(terminalId ? { draftCode, terminalId } : { draftCode }),
+  });
+}
+
+export async function confirmSandboxEdc(
+  orderNumber: string,
+  payload?: {
+    edcBank?: string;
+    edcCardType?: EdcCardType;
+    edcApprovalCode?: string;
+    edcCardLast4?: string;
+  }
+): Promise<{
+  order: OrderSummary;
+  outputs: DualOrderOutputs;
+  printerStatus: { cashierPrinter: string; kitchenPrinter: string; baristaPrinter?: string };
+}> {
+  return apiFetch(`/api/cashier/orders/${encodeURIComponent(orderNumber)}/confirm-edc`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export async function cancelPendingEdc(orderNumber: string): Promise<{
+  ok: boolean;
+  orderNumber: string;
+}> {
+  return apiFetch(`/api/cashier/orders/${encodeURIComponent(orderNumber)}/cancel-edc`, {
+    method: "POST",
   });
 }
 
@@ -159,10 +225,14 @@ export async function fetchTodayPaidOrders(): Promise<{
 
 export async function triggerEscPosPrint(
   orderNumber: string,
-  target: "CUSTOMER_BILL" | "KITCHEN_NOTE" | "BOTH"
+  target: "CUSTOMER_BILL" | "KITCHEN_NOTE" | "BARISTA_NOTE" | "BOTH" | "ALL"
 ): Promise<{
   ok: boolean;
-  printerStatus: { cashierPrinter: string; kitchenPrinter: string };
+  printerStatus: {
+    cashierPrinter: string;
+    kitchenPrinter: string;
+    baristaPrinter: string;
+  };
 }> {
   return apiFetch(`/api/cashier/orders/${encodeURIComponent(orderNumber)}/print`, {
     method: "POST",

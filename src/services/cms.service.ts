@@ -1,13 +1,32 @@
 import type {
+  CashierPinRecord,
+  CmsAuthUser,
   CmsCategory,
+  CmsDiscountRecord,
   CmsMenuItem,
   CmsModifierGroup,
   CmsModifierOption,
+  CmsOrderArchiveRecord,
+  CmsOrderArchivesResponse,
   CmsOrdersResponse,
+  CmsRole,
+  CmsRoleRecord,
   CmsSalesAnalyticsResponse,
+  CmsSalesReportResponse,
   CmsSettings,
+  CmsUser,
+  RolePermissions,
+  RolePermissionsMap,
 } from "@/model/cms.types";
-import type { DualOrderOutputs, OrderType, PaymentMethod, PaymentStatus } from "@/model/types";
+import type {
+  DiscountScope,
+  DiscountType,
+  DualOrderOutputs,
+  MenuStation,
+  OrderType,
+  PaymentMethod,
+  PaymentStatus,
+} from "@/model/types";
 
 async function cmsFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -28,14 +47,28 @@ async function cmsFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // Auth
-export async function checkAdminAuth(): Promise<{ authenticated: boolean; username?: string }> {
+export async function checkAdminAuth(): Promise<{
+  authenticated: boolean;
+  username?: string;
+  fullName?: string;
+  role?: CmsRole;
+  user?: CmsAuthUser;
+  permissions?: RolePermissions;
+}> {
   return cmsFetch("/api/cms/me", { cache: "no-store" });
 }
 
 export async function loginAdmin(
   username: string,
   password: string
-): Promise<{ authenticated: boolean; username: string }> {
+): Promise<{
+  authenticated: boolean;
+  username: string;
+  fullName: string;
+  role: CmsRole;
+  user: CmsAuthUser;
+  permissions: RolePermissions;
+}> {
   return cmsFetch("/api/cms/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
@@ -118,6 +151,7 @@ export async function createCmsMenuItem(payload: {
   description?: string | null;
   imageUrl?: string | null;
   basePrice: number;
+  station: MenuStation;
   prepTimeMinutes?: number;
   isAvailable?: boolean;
   availableForDineIn?: boolean;
@@ -140,6 +174,7 @@ export async function updateCmsMenuItem(
     description: string | null;
     imageUrl: string | null;
     basePrice: number;
+    station: MenuStation;
     prepTimeMinutes: number;
     isAvailable: boolean;
     availableForDineIn: boolean;
@@ -167,6 +202,7 @@ export async function fetchCmsModifiers(): Promise<{ groups: CmsModifierGroup[] 
 
 export async function createCmsModifierGroup(payload: {
   name: string;
+  station: MenuStation;
   selectionType: "SINGLE" | "MULTIPLE";
   isRequired: boolean;
   minSelections: number;
@@ -182,6 +218,7 @@ export async function updateCmsModifierGroup(
   id: string,
   payload: Partial<{
     name: string;
+    station: MenuStation;
     selectionType: "SINGLE" | "MULTIPLE";
     isRequired: boolean;
     minSelections: number;
@@ -286,4 +323,245 @@ export async function fetchCmsSalesAnalytics(params: {
   if (params.orderType) sp.set("orderType", params.orderType);
   const qs = sp.toString();
   return cmsFetch(`/api/cms/analytics/sales${qs ? `?${qs}` : ""}`, { cache: "no-store" });
+}
+
+export async function fetchCmsSalesReport(params: {
+  from?: string;
+  to?: string;
+  paymentMethod?: PaymentMethod | "ALL";
+  orderType?: OrderType | "ALL";
+}): Promise<CmsSalesReportResponse> {
+  const sp = new URLSearchParams();
+  if (params.from) sp.set("from", params.from);
+  if (params.to) sp.set("to", params.to);
+  if (params.paymentMethod) sp.set("paymentMethod", params.paymentMethod);
+  if (params.orderType) sp.set("orderType", params.orderType);
+  const qs = sp.toString();
+  return cmsFetch(`/api/cms/reports/sales${qs ? `?${qs}` : ""}`, { cache: "no-store" });
+}
+
+// CMS Users & Role Management (OWNER only)
+export async function fetchCmsUsers(): Promise<{ users: CmsUser[]; roles: CmsRoleRecord[] }> {
+  return cmsFetch("/api/cms/users", { cache: "no-store" });
+}
+
+export async function createCmsUser(payload: {
+  username: string;
+  fullName: string;
+  password: string;
+  role: CmsRole;
+  isActive?: boolean;
+}): Promise<{ user: CmsUser }> {
+  return cmsFetch("/api/cms/users", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCmsUser(
+  id: string,
+  payload: Partial<{
+    username: string;
+    fullName: string;
+    password: string;
+    role: CmsRole;
+    isActive: boolean;
+  }>
+): Promise<{ user: CmsUser }> {
+  return cmsFetch(`/api/cms/users/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCmsUser(id: string): Promise<{ deleted: boolean; id: string }> {
+  return cmsFetch(`/api/cms/users/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+// Cashier PINs CRUD (OWNER & SUPERVISOR)
+export async function fetchCashierPins(): Promise<{ pins: CashierPinRecord[] }> {
+  return cmsFetch("/api/cms/cashier-pins", { cache: "no-store" });
+}
+
+export async function createCashierPin(payload: {
+  label: string;
+  pin: string;
+  isActive?: boolean;
+}): Promise<{ pin: CashierPinRecord }> {
+  return cmsFetch("/api/cms/cashier-pins", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCashierPin(
+  id: string,
+  payload: Partial<{
+    label: string;
+    pin: string;
+    isActive: boolean;
+  }>
+): Promise<{ pin: CashierPinRecord }> {
+  return cmsFetch(`/api/cms/cashier-pins/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCashierPin(id: string): Promise<{ deleted: boolean; id: string }> {
+  return cmsFetch(`/api/cms/cashier-pins/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+// Role Management & Permissions Config (OWNER only)
+export async function fetchCmsRoles(): Promise<{ roles: CmsRoleRecord[] }> {
+  return cmsFetch("/api/cms/roles", { cache: "no-store" });
+}
+
+export async function createCmsRole(payload: {
+  role?: string;
+  displayName: string;
+  description?: string | null;
+  permissions?: RolePermissions;
+}): Promise<{ role: CmsRoleRecord }> {
+  return cmsFetch("/api/cms/roles", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCmsRole(
+  roleCode: string,
+  payload: {
+    displayName?: string;
+    description?: string | null;
+    permissions?: RolePermissions;
+  }
+): Promise<{ role: CmsRoleRecord }> {
+  return cmsFetch(`/api/cms/roles/${encodeURIComponent(roleCode)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCmsRole(
+  roleCode: string
+): Promise<{ deleted: boolean; role: string }> {
+  return cmsFetch(`/api/cms/roles/${encodeURIComponent(roleCode)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function reorderCmsRoles(
+  orderedRoles: string[]
+): Promise<{ roles: CmsRoleRecord[] }> {
+  return cmsFetch("/api/cms/roles/reorder", {
+    method: "PUT",
+    body: JSON.stringify({ orderedRoles }),
+  });
+}
+
+export async function fetchCmsRolePermissions(): Promise<{ permissions: RolePermissionsMap }> {
+  return cmsFetch("/api/cms/role-permissions", { cache: "no-store" });
+}
+
+export async function updateSupervisorRolePermissions(
+  payload: RolePermissions
+): Promise<{ permissions: RolePermissionsMap }> {
+  return cmsFetch("/api/cms/role-permissions/SUPERVISOR", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+// Periodic Menu Discounts & Promos CRUD
+export async function fetchCmsDiscounts(): Promise<{ discounts: CmsDiscountRecord[] }> {
+  return cmsFetch("/api/cms/discounts", { cache: "no-store" });
+}
+
+export async function createCmsDiscount(payload: {
+  name: string;
+  description?: string | null;
+  discountType: DiscountType;
+  discountValue: number;
+  scope: DiscountScope;
+  categoryIds?: string[];
+  menuItemIds?: string[];
+  startsAt: string;
+  endsAt: string;
+  isActive?: boolean;
+}): Promise<{ discount: CmsDiscountRecord }> {
+  return cmsFetch("/api/cms/discounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCmsDiscount(
+  id: string,
+  payload: Partial<{
+    name: string;
+    description: string | null;
+    discountType: DiscountType;
+    discountValue: number;
+    scope: DiscountScope;
+    categoryIds: string[];
+    menuItemIds: string[];
+    startsAt: string;
+    endsAt: string;
+    isActive: boolean;
+  }>
+): Promise<{ discount: CmsDiscountRecord }> {
+  return cmsFetch(`/api/cms/discounts/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCmsDiscount(id: string): Promise<{ deleted: boolean; id: string }> {
+  return cmsFetch(`/api/cms/discounts/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+// Periodic Order CSV Archives
+export async function fetchCmsOrderArchives(): Promise<CmsOrderArchivesResponse> {
+  return cmsFetch("/api/cms/archives", { cache: "no-store" });
+}
+
+export async function runCmsOrderArchiveNow(retentionMonths?: number): Promise<{
+  archived: boolean;
+  reason?: string;
+  cutoffDate: string;
+  prunedDraftCount: number;
+  archive?: CmsOrderArchiveRecord;
+}> {
+  return cmsFetch("/api/cms/archives/run", {
+    method: "POST",
+    body: JSON.stringify(retentionMonths ? { retentionMonths } : {}),
+  });
+}
+
+export async function deleteCmsOrderArchive(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  return cmsFetch(`/api/cms/archives/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function getCmsOrderArchiveDownloadUrl(id: string): string {
+  return `/api/cms/archives/${encodeURIComponent(id)}/download`;
+}
+
+export async function fetchCmsEntranceQr(menuUrl?: string): Promise<{
+  menuUrl: string;
+  qrSvg: string;
+  qrDataUrl: string;
+}> {
+  const qs = menuUrl ? `?url=${encodeURIComponent(menuUrl)}` : "";
+  return cmsFetch(`/api/cms/entrance-qr${qs}`, { cache: "no-store" });
 }
