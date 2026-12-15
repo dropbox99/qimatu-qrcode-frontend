@@ -28,6 +28,16 @@ import type {
   PaymentStatus,
 } from "@/model/types";
 
+export class IpBlockedError extends Error {
+  code = "IP_NOT_ALLOWED" as const;
+  clientIp: string;
+  constructor(message: string, clientIp: string) {
+    super(message);
+    this.name = "IpBlockedError";
+    this.clientIp = clientIp;
+  }
+}
+
 async function cmsFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
@@ -40,7 +50,11 @@ async function cmsFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const message = (data as { error?: string }).error || `Request failed (${res.status})`;
+    const parsed = data as { error?: string; code?: string; clientIp?: string };
+    const message = parsed.error || `Request failed (${res.status})`;
+    if (res.status === 403 && parsed.code === "IP_NOT_ALLOWED") {
+      throw new IpBlockedError(message, parsed.clientIp || "");
+    }
     throw new Error(message);
   }
   return data as T;
@@ -80,7 +94,14 @@ export async function logoutAdmin(): Promise<void> {
 }
 
 // Cafe Settings
-export async function fetchCmsSettings(): Promise<{ settings: CmsSettings }> {
+export interface CmsSettingsResponse {
+  settings: CmsSettings;
+  currentClientIp?: string;
+  envAllowedStaffIps?: string[];
+  ipWhitelistBypass?: boolean;
+}
+
+export async function fetchCmsSettings(): Promise<CmsSettingsResponse> {
   return cmsFetch("/api/cms/settings", { cache: "no-store" });
 }
 
@@ -92,7 +113,9 @@ export async function updateCmsSettings(payload: {
   taxRateBps: number;
   serviceChargeBps: number;
   receiptFooterText?: string | null;
-}): Promise<{ settings: CmsSettings }> {
+  ipWhitelistEnabled?: boolean;
+  allowedStaffIps?: string[];
+}): Promise<CmsSettingsResponse> {
   return cmsFetch("/api/cms/settings", {
     method: "PUT",
     body: JSON.stringify(payload),

@@ -19,10 +19,11 @@ import {
   Tag,
   Users,
   UtensilsCrossed,
+  WifiOff,
   X,
 } from "lucide-react";
 import type { CmsAuthUser, CmsRole, PermissionModule, RolePermissions } from "@/model/cms.types";
-import { checkAdminAuth, loginAdmin, logoutAdmin } from "@/services/cms.service";
+import { checkAdminAuth, IpBlockedError, loginAdmin, logoutAdmin } from "@/services/cms.service";
 import EntranceQrModal from "@/components/cashier/EntranceQrModal";
 
 const FULL_PERMISSIONS: RolePermissions = {
@@ -106,6 +107,7 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [ipBlocked, setIpBlocked] = useState<{ message: string; clientIp: string } | null>(null);
   const [cmsUser, setCmsUser] = useState<CmsAuthUser | null>(null);
   const [permissions, setPermissions] = useState<RolePermissions>(FULL_PERMISSIONS);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -134,7 +136,12 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
           setPermissions(res.permissions);
         }
       })
-      .catch(() => setAuthenticated(false))
+      .catch((err) => {
+        if (err instanceof IpBlockedError) {
+          setIpBlocked({ message: err.message, clientIp: err.clientIp });
+        }
+        setAuthenticated(false);
+      })
       .finally(() => setAuthChecked(true));
   }, []);
 
@@ -445,6 +452,39 @@ export default function CmsShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </main>
+      </div>
+    );
+  }
+
+  if (ipBlocked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-900 p-4">
+        <div className="w-full max-w-sm rounded-3xl bg-white p-7 text-center shadow-2xl">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+            <WifiOff className="h-6 w-6" />
+          </div>
+          <h1 className="mt-4 text-lg font-extrabold text-slate-900">
+            Staff Wi-Fi Network Required
+          </h1>
+          <p className="mt-2 text-xs leading-relaxed text-slate-600">{ipBlocked.message}</p>
+          {ipBlocked.clientIp && (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Detected IP:{" "}
+              <strong className="font-mono text-slate-900">{ipBlocked.clientIp}</strong>
+            </div>
+          )}
+          <p className="mt-3 text-[11px] text-slate-400">
+            Connect to the cafe&apos;s staff Wi-Fi and reload, or update{" "}
+            <code>ALLOWED_STAFF_IPS</code> in server settings if your router IP changed.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 w-full rounded-xl bg-amber-700 py-2.5 text-xs font-extrabold text-white hover:bg-amber-800"
+          >
+            Retry Connection
+          </button>
+        </div>
       </div>
     );
   }

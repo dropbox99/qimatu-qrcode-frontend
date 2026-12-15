@@ -22,6 +22,7 @@ import {
   ScanLine,
   ShoppingBag,
   Utensils,
+  WifiOff,
   X,
 } from "lucide-react";
 import type {
@@ -120,6 +121,7 @@ export default function CashierMonitorClient() {
   // Auth state
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [ipBlocked, setIpBlocked] = useState<{ message: string; clientIp: string } | null>(null);
   const [cashierName, setCashierName] = useState("");
   const [loginPin, setLoginPin] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -302,7 +304,16 @@ export default function CashierMonitorClient() {
           restorePersistedOrder();
         }
       })
-      .catch(() => setAuthenticated(false))
+      .catch((err) => {
+        const typed = err as Error & { code?: string; clientIp?: string };
+        if (typed?.code === "IP_NOT_ALLOWED") {
+          setIpBlocked({
+            message: typed.message || "Access restricted to authorized cafe staff Wi-Fi network.",
+            clientIp: typed.clientIp || "",
+          });
+        }
+        setAuthenticated(false);
+      })
       .finally(() => setAuthChecked(true));
   }, [loadTodayOrders, restorePersistedOrder]);
 
@@ -658,6 +669,38 @@ export default function CashierMonitorClient() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
         Checking cashier session...
+      </div>
+    );
+  }
+
+  if (ipBlocked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-900 p-4">
+        <div className="w-full max-w-sm rounded-3xl bg-white p-7 text-center shadow-2xl">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+            <WifiOff className="h-6 w-6" />
+          </div>
+          <h1 className="mt-4 text-lg font-extrabold text-slate-900">
+            Staff Wi-Fi Network Required
+          </h1>
+          <p className="mt-2 text-xs leading-relaxed text-slate-600">{ipBlocked.message}</p>
+          {ipBlocked.clientIp && (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Detected IP:{" "}
+              <strong className="font-mono text-slate-900">{ipBlocked.clientIp}</strong>
+            </div>
+          )}
+          <p className="mt-3 text-[11px] text-slate-400">
+            Connect to the cafe&apos;s staff Wi-Fi and reload this page.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 w-full rounded-xl bg-amber-700 py-2.5 text-xs font-extrabold text-white hover:bg-amber-800"
+          >
+            Retry Connection
+          </button>
+        </div>
       </div>
     );
   }

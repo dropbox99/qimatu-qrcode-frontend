@@ -14,6 +14,8 @@ export interface CafeSettings {
   taxRateBps: number;
   serviceChargeBps: number;
   receiptFooterText: string | null;
+  ipWhitelistEnabled?: boolean;
+  allowedStaffIps?: string[];
 }
 
 export interface ModifierOption {

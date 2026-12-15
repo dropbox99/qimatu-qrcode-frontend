@@ -23,8 +23,14 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const message =
-      (data as { error?: string }).error || `Request failed (${res.status})`;
+    const parsed = data as { error?: string; code?: string; clientIp?: string };
+    const message = parsed.error || `Request failed (${res.status})`;
+    if (res.status === 403 && parsed.code === "IP_NOT_ALLOWED") {
+      const err = new Error(message) as Error & { code?: string; clientIp?: string };
+      err.code = "IP_NOT_ALLOWED";
+      err.clientIp = parsed.clientIp || "";
+      throw err;
+    }
     throw new Error(message);
   }
   return data as T;
