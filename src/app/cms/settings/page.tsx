@@ -454,7 +454,17 @@ export default function CmsSettingsPage() {
             )}
           </div>
 
-          <div className="pt-2">
+          <div className="space-y-3 pt-2">
+            {error && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+                {error}
+              </div>
+            )}
+            {savedNotice && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+                {savedNotice}
+              </div>
+            )}
             <button
               type="submit"
               disabled={saving || !canEditSettings}
